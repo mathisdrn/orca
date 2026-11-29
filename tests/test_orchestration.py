@@ -2,9 +2,9 @@ import dagster as dg
 import ibis
 from ibis import _
 
-from orchestration.assets import ModelRunConfig, build_model_asset
+from orchestration.assets import ModelRunConfig, build_model_asset, hackernews_assets
 from orchestration.resources import DuckLakeResource
-from transformation.engine.compiler import model
+from transformation.engine.compiler import doc, model
 from transformation.engine.executor import materialize_model
 
 
@@ -247,3 +247,40 @@ def test_static_partitioned_asset_ignores_time_window(
             ][0]
             == 1
         )
+
+
+def test_inline_doc_and_dlt_inheritance_in_dagster_schema(make_raw_items) -> None:
+    raw = make_raw_items()
+
+    @model(db_schema="marts", materialized="view", primary_key="story_id")
+    def doc_stories() -> ibis.Table:
+        return raw.select(
+            story_id=doc(_.item_id, "Unique story ID."),
+            author=_.author,
+            score=_.score,
+        )
+
+    asset_def = build_model_asset(doc_stories)
+    col_schema = asset_def.metadata_by_key[dg.AssetKey(["marts", "doc_stories"])][
+        "dagster/column_schema"
+    ]
+    descs = {col.name: col.description for col in col_schema.columns}
+    assert descs == {
+        "story_id": "Unique story ID.",
+        "author": "Author username.",
+        "score": "Story points.",
+    }
+
+
+def test_hackernews_dlt_asset_exposes_column_schema() -> None:
+    spec = next(iter(hackernews_assets.specs))
+    col_schema = spec.metadata["dagster/column_schema"]
+    assert len(col_schema.columns) == 11
+    by_name = {col.name: col for col in col_schema.columns}
+    assert (
+        by_name["item_id"].description == "Unique identifier of the Hacker News item."
+    )
+    assert by_name["item_id"].constraints.nullable is False
+    assert by_name["item_id"].constraints.unique is True
+    assert by_name["author"].constraints.nullable is True
+    assert by_name["author"].constraints.unique is False

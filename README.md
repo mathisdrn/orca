@@ -53,7 +53,7 @@ Data is progressively cleaned and structured inside the data warehouse. The `mar
 <summary>More about transformation using Ibis</summary>
 
 - Transformation models compile directly to DuckDB SQL and materialize as native DuckLake views, tables, incremental (`MERGE` / `DELETE+INSERT`), or SCD Type 2 tables via `@model` (`transformation/engine/compiler.py`), `materialize_model` (`transformation/engine/executor.py`), and `sqlglot` AST builders (`transformation/engine/sql.py`).
-- Upstream `raw` table schemas are registered in `transformation/models/sources.py` directly from `dlt`, enabling static type checking and an in-memory DuckDB DDL dry-run at `dg check defs` time before any database execution.
+- Upstream `raw` table schemas and column descriptions are registered in `transformation/models/sources.py` directly from `dlt`, enabling static type checking, automatic pass-through description inheritance (alongside inline `doc(expr, "...")` inside `.select()`), and an in-memory DuckDB DDL dry-run at `dg check defs` time before any database execution.
 - Upstream asset dependencies, column schemas, `sqlglot` column-level lineage, compiled SQL, and `unique` / `not_null` asset checks are automatically surfaced in the [Dagster UI](https://orca-datawarehouse.dev/orchestration/).
 </details>
 

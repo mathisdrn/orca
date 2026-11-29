@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] - 2026-11-29
+
+### Added
+- Added inline `doc(expr, "...")` helper in `transformation/engine/compiler.py` for attaching column descriptions directly inside `.select()`, `.mutate()`, and `.aggregate()`, plus automatic pass-through column description inheritance from `dlt` sources and upstream `@model`s (and default descriptions for SCD2 metadata columns).
+- Added column `"description"` metadata to `columns_schema` in `ingestion/hackernews.py`, and surfaced `dagster/column_schema` on `raw/items` in `CustomDagsterDltTranslator` (`orchestration/assets.py`).
+
+### Changed
+- Refactored `transformation/models/marts.py` (`stories` and `comments`) to use inline `doc(...)` and inherited `dlt` column descriptions instead of repeating `columns={...}` on `@model`.
+- Documented `doc(...)` + upstream inheritance as the main pattern in `transformation/AGENTS.md`, updated `README.md`, and bumped `pyproject.toml` to `0.8.1`.
+
 ## [0.8.0] - 2026-11-27
 
 ### Added

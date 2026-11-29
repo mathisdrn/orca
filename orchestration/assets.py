@@ -18,19 +18,36 @@ logging.getLogger("dlt").handlers.clear()
 
 
 class CustomDagsterDltTranslator(DagsterDltTranslator):
-    """Map dlt resource names and docstrings to Dagster raw AssetSpecs."""
+    """Map dlt resource names, docstrings, and column schemas to Dagster raw AssetSpecs."""
 
     def get_asset_spec(self, data: DltResourceTranslatorData) -> dg.AssetSpec:
-        """Customize the AssetSpec key and description for each dlt resource."""
+        """Customize the AssetSpec key, description, and column schema for each dlt resource."""
         doc = data.resource.__doc__
         description = doc.strip().split("\n")[0].strip() if doc else None
-        return (
-            super()
-            .get_asset_spec(data)
-            .replace_attributes(
-                key=["raw", data.resource.name],
-                description=description,
+        spec = super().get_asset_spec(data)
+        metadata = dict(spec.metadata)
+        cols = data.resource.compute_table_schema().get("columns") or {}
+        if cols:
+            pk_cols = [name for name, c in cols.items() if c.get("primary_key")]
+            metadata["dagster/column_schema"] = dg.TableSchema(
+                columns=[
+                    dg.TableColumn(
+                        name=col_name,
+                        type=str(col_meta.get("data_type", "")),
+                        description=col_meta.get("description"),
+                        constraints=dg.TableColumnConstraints(
+                            nullable=col_meta.get("nullable", True) is not False,
+                            unique=(len(pk_cols) == 1 and col_name == pk_cols[0])
+                            or bool(col_meta.get("unique")),
+                        ),
+                    )
+                    for col_name, col_meta in cols.items()
+                ]
             )
+        return spec.replace_attributes(
+            key=["raw", data.resource.name],
+            description=description,
+            metadata=metadata,
         )
 
 

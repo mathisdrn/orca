@@ -52,8 +52,8 @@ def _build_raw_items() -> ibis.Table:
         name="items",
         columns={
             "item_id": {"data_type": "bigint", "nullable": False, "primary_key": True},
-            "author": {"data_type": "text"},
-            "score": {"data_type": "bigint"},
+            "author": {"data_type": "text", "description": "Author username."},
+            "score": {"data_type": "bigint", "description": "Story points."},
             "title": {"data_type": "text"},
             "updated_at": {"data_type": "timestamp"},
             "kind": {"data_type": "text"},

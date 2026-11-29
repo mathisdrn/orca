@@ -1,6 +1,7 @@
 import hashlib
 import inspect
 import logging
+import weakref
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -11,7 +12,10 @@ import dlt
 import duckdb
 import ibis
 from ibis.expr import datatypes as dt
+from ibis.expr import operations as ops
+from ibis.expr import types as ir
 from ibis.expr.operations.relations import DatabaseTable, UnboundTable
+from ibis.expr.rewrites import DerefMap, peel_join_field
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 from sqlglot.lineage import lineage
@@ -35,6 +39,15 @@ Scd2Mode = Literal["changes", "snapshot"]
 _validator_con: duckdb.DuckDBPyConnection | None = None
 _sqlglot_schema = MappingSchema(dialect="duckdb")
 _models: list["ModelDefinition"] = []
+_doc_registry: dict[int, tuple[weakref.ref[Any], str]] = {}
+_join_doc_registry: dict[tuple[tuple[int, Any], str, Any], str] = {}
+_column_descriptions: dict[tuple[str, str, str], str] = {}
+
+SCD2_DEFAULT_DOCS: dict[str, str] = {
+    SCD2_VALID_FROM: "Timestamp when this version became active.",
+    SCD2_VALID_TO: "Timestamp when this version was superseded (NULL if current).",
+    SCD2_IS_CURRENT: "Whether this row is the active current version.",
+}
 
 
 def _get_validator_connection() -> duckdb.DuckDBPyConnection:
@@ -55,6 +68,73 @@ def reset_registry() -> None:
         _validator_con = None
     _sqlglot_schema = MappingSchema(dialect="duckdb")
     _models.clear()
+    _doc_registry.clear()
+    _join_doc_registry.clear()
+    _column_descriptions.clear()
+
+
+def _register_op_doc(op: Any, description: str) -> None:
+    """Record an inline description for an Ibis operation node using a weak reference."""
+    op_id = id(op)
+    _doc_registry[op_id] = (
+        weakref.ref(op, lambda _ref, key=op_id: _doc_registry.pop(key, None)),
+        description,
+    )
+
+
+def doc(expr: Any, description: str) -> Callable[[ibis.Table], ir.Value]:
+    """Attach an inline column description inside `.select()`, `.mutate()`, or `.aggregate()`."""
+    if not isinstance(description, str) or not description.strip():
+        raise ValueError(
+            "Column description passed to doc() must be a non-empty string."
+        )
+
+    def _resolve(table: ibis.Table) -> ir.Value:
+        (bound,) = tuple(table.bind(expr))
+        op = bound.op()
+        is_alias = isinstance(op, ops.Alias)
+        inner = op.arg if is_alias else op
+        if isinstance(inner, ops.Field):
+            # Clone Field so reused column variables do not share identity with undocumented columns.
+            inner = ops.Field(inner.rel, inner.name)
+            bound = ops.Alias(inner, op.name).to_expr() if is_alias else inner.to_expr()
+            op = bound.op()
+        _register_op_doc(op, description)
+        _register_op_doc(inner, description)
+
+        t_op = table.op()
+        if isinstance(t_op, ops.JoinChain):
+            links = [lnk.table for lnk in t_op.rest if lnk.how not in ("semi", "anti")]
+            (d1,) = DerefMap.from_targets(t_op).dereference(inner)
+            d2 = d1.replace(peel_join_field, filter=ops.Value)
+            (d3,) = DerefMap.from_targets([t_op.first, *links]).dereference(d2)
+
+            # Relies on Ibis's Table._fast_bind -> bind -> _resolve call stack to read the kwarg name.
+            kw_name: str | None = None
+            frame = inspect.currentframe()
+            try:
+                caller = (
+                    frame.f_back.f_back
+                    if frame is not None and frame.f_back is not None
+                    else None
+                )
+                if (
+                    caller is not None
+                    and caller.f_code.co_name == "_fast_bind"
+                    and "key" in caller.f_locals
+                ):
+                    kw_name = caller.f_locals["key"]
+            finally:
+                del frame
+
+            col_name = kw_name or (op.name if is_alias else bound.get_name())
+            join_key = ((id(t_op.first), t_op.rest), col_name, d3)
+            weakref.finalize(t_op.first, _join_doc_registry.pop, join_key, None)
+            _join_doc_registry[join_key] = description
+
+        return bound
+
+    return _resolve
 
 
 @dataclass(frozen=True)
@@ -169,6 +249,10 @@ def register_dlt_source(
         tables[tbl_name] = ibis.table(
             patched_schema, name=tbl_name, database=normalized_schema
         )
+        for col_name in patched_schema.names:
+            col_desc = dlt_cols.get(col_name, {}).get("description")
+            if isinstance(col_desc, str) and col_desc:
+                _column_descriptions[(normalized_schema, tbl_name, col_name)] = col_desc
 
     if not tables:
         raise ValueError(
@@ -176,6 +260,56 @@ def register_dlt_source(
         )
 
     return tables
+
+
+def _resolve_column_doc(rel_op: ops.Relation, col_name: str) -> str | None:
+    """Resolve an inline `doc()` or inherited upstream pass-through column description."""
+    cur_rel: ops.Relation = rel_op
+    cur_col = col_name
+    while True:
+        if isinstance(cur_rel, (ops.UnboundTable, ops.DatabaseTable)):
+            if cur_rel.namespace.database:
+                return _column_descriptions.get((
+                    cur_rel.namespace.database,
+                    cur_rel.name,
+                    cur_col,
+                ))
+            return None
+        if isinstance(cur_rel, (ops.Project, ops.JoinChain)):
+            val = cur_rel.values.get(cur_col)
+        elif isinstance(cur_rel, ops.Aggregate):
+            val = cur_rel.groups.get(cur_col) or cur_rel.metrics.get(cur_col)
+        elif isinstance(
+            cur_rel,
+            (
+                ops.Filter,
+                ops.Sort,
+                ops.Distinct,
+                ops.Limit,
+                ops.DropColumns,
+                ops.JoinReference,
+                ops.SelfReference,
+            ),
+        ):
+            cur_rel = cur_rel.parent
+            continue
+        else:
+            return None
+
+        if val is None:
+            return None
+        if id(val) in _doc_registry:
+            return _doc_registry[id(val)][1]
+        if isinstance(val, ops.WindowFunction) and id(val.func) in _doc_registry:
+            return _doc_registry[id(val.func)][1]
+        if isinstance(cur_rel, ops.JoinChain):
+            join_key = ((id(cur_rel.first), cur_rel.rest), cur_col, val)
+            if join_key in _join_doc_registry:
+                return _join_doc_registry[join_key]
+        if isinstance(val, ops.Field):
+            cur_rel, cur_col = val.rel, val.name
+            continue
+        return None
 
 
 def _extract_column_lineage(
@@ -306,7 +440,7 @@ def model(
 
         user_schema = expr.schema()
         user_col_names = set(user_schema.names)
-        col_docs = dict(columns or {})
+        explicit_docs = dict(columns or {})
 
         pk_cols = (
             (primary_key,)
@@ -419,12 +553,23 @@ def model(
                 ])
             )
 
-        unknown_docs = [col for col in col_docs if col not in set(final_schema.names)]
+        unknown_docs = [
+            col for col in explicit_docs if col not in set(final_schema.names)
+        ]
         if unknown_docs:
             raise ValueError(
                 f"Model '{db_schema}.{fn.__name__}' references unknown columns {unknown_docs}; "
                 f"available columns: {list(final_schema.names)}"
             )
+
+        col_docs: dict[str, str] = {}
+        for col_name in user_schema.names:
+            resolved_doc = _resolve_column_doc(expr.op(), col_name)
+            if resolved_doc:
+                col_docs[col_name] = resolved_doc
+        if materialized == "scd2":
+            col_docs.update(SCD2_DEFAULT_DOCS)
+        col_docs.update(explicit_docs)
 
         sql_str = ibis.to_sql(expr, dialect="duckdb")
         deps = tuple(
@@ -486,6 +631,8 @@ def model(
             valid_from_col=valid_from_col,
             code_version=code_version,
         )
+        for col_name, col_doc in col_docs.items():
+            _column_descriptions[(db_schema, fn.__name__, col_name)] = col_doc
         _models.append(definition)
         return definition
 

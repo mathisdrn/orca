@@ -4,7 +4,7 @@ import ibis
 import pytest
 from ibis import _
 
-from transformation.engine.compiler import model, reset_registry
+from transformation.engine.compiler import doc, model, reset_registry
 from transformation.engine.executor import materialize_model
 
 
@@ -562,3 +562,171 @@ def test_model_rejects_inapplicable_mode_kwargs(make_raw_items) -> None:
         )
         def bad_scd2_mode() -> ibis.Table:
             return raw.select(story_id=_.item_id, score=_.score)
+
+
+def test_inline_doc_and_upstream_description_inheritance(
+    ducklake_con, make_raw_items
+) -> None:
+    con = ducklake_con[0]
+    con.execute(
+        "INSERT INTO raw.items VALUES (1, 'alice', 10, 'Hello', TIMESTAMPTZ '2026-07-01 00:00:00+00', 'story')"
+    )
+    raw = make_raw_items()
+
+    @model(db_schema="marts", materialized="table", primary_key="story_id")
+    def documented_stories() -> ibis.Table:
+        """Stories with inline doc() and dlt inheritance."""
+        return (
+            raw
+            .filter(_.kind == "story")
+            .select(
+                doc(_.title.name("headline"), "Headline text."),
+                story_id=doc(_.item_id, "Story PK."),
+                author=_.author,
+                s1=doc(_.score, "Doc A."),
+                s2=doc(_.score, "Doc B."),
+                boosted=doc(_.score + 1, "Score plus one."),
+                undoc_calc=_.score * 2,
+            )
+            .filter(_.s1 > 0)
+            .order_by(_.story_id)
+            .mutate(extra=doc(_.boosted * 2, "Double boosted."))
+        )
+
+    assert documented_stories.columns == {
+        "headline": "Headline text.",
+        "story_id": "Story PK.",
+        "author": "Author username.",
+        "s1": "Doc A.",
+        "s2": "Doc B.",
+        "boosted": "Score plus one.",
+        "extra": "Double boosted.",
+    }
+    assert "undoc_calc" not in documented_stories.columns
+
+    @model(
+        db_schema="marts",
+        materialized="view",
+        primary_key="story_id",
+        columns={"author": "Explicit override."},
+    )
+    def downstream_stories() -> ibis.Table:
+        """Downstream model inheriting from upstream @model."""
+        return documented_stories.table.select(
+            _.story_id,
+            _.headline,
+            _.author,
+            _.boosted,
+        )
+
+    assert downstream_stories.columns == {
+        "story_id": "Story PK.",
+        "headline": "Headline text.",
+        "author": "Explicit override.",
+        "boosted": "Score plus one.",
+    }
+
+    materialize_model(con, documented_stories)
+    col_comments = dict(
+        con.execute(
+            "SELECT column_name, comment FROM duckdb_columns() WHERE table_name = 'documented_stories'"
+        ).fetchall()
+    )
+    assert col_comments["story_id"] == "Story PK."
+    assert col_comments["author"] == "Author username."
+    assert col_comments["boosted"] == "Score plus one."
+    assert col_comments["extra"] == "Double boosted."
+
+
+def test_doc_edge_cases_joins_windows_reused_vars_self_view_and_scd2_defaults(
+    make_raw_items,
+) -> None:
+    raw = make_raw_items()
+    rhs = raw.filter(_.kind == "comment").select(
+        comment_id=_.item_id,
+        rhs_author=_.author,
+    )
+    score_col = raw.score
+
+    @model(db_schema="marts", materialized="view", primary_key="story_id")
+    def joined_stories() -> ibis.Table:
+        """Joined stories with doc() edge cases."""
+        return (
+            raw
+            .filter(_.kind == "story")
+            .left_join(rhs, raw.item_id == rhs.comment_id)
+            .select(
+                doc(rhs.rhs_author.name("rhs_writer"), "RHS writer."),
+                story_id=_.item_id,
+                writer=doc(raw.author, "Joined writer."),
+                raw_author=raw.author,
+                calc=doc(raw.score + 1, "Joined calc."),
+                rn=doc(ibis.row_number().over(order_by=raw.item_id), "Row number."),
+            )
+        )
+
+    assert joined_stories.columns == {
+        "rhs_writer": "RHS writer.",
+        "writer": "Joined writer.",
+        "raw_author": "Author username.",
+        "calc": "Joined calc.",
+        "rn": "Row number.",
+    }
+
+    @model(db_schema="marts", materialized="view", primary_key="story_id")
+    def reused_and_window() -> ibis.Table:
+        """Reused column variable and bare window function."""
+        return raw.select(
+            story_id=_.item_id,
+            a=doc(score_col, "Doc A."),
+            b=score_col,
+            rn=doc(ibis.row_number(), "Table row number."),
+        )
+
+    assert reused_and_window.columns == {
+        "a": "Doc A.",
+        "b": "Story points.",
+        "rn": "Table row number.",
+    }
+
+    raw_view = raw.view()
+
+    @model(db_schema="marts", materialized="view", primary_key="story_id")
+    def self_joined() -> ibis.Table:
+        """Self-join via .view() preserves upstream descriptions."""
+        return raw.join(raw_view, raw.item_id == raw_view.item_id).select(
+            story_id=raw.item_id,
+            parent_author=raw_view.author,
+        )
+
+    assert self_joined.columns == {"parent_author": "Author username."}
+
+    @model(
+        db_schema="marts",
+        materialized="scd2",
+        scd2_mode="changes",
+        primary_key="story_id",
+        columns={"is_current": "Custom current flag."},
+    )
+    def dim_documented() -> ibis.Table:
+        """SCD2 dimension with default metadata docs."""
+        return raw.select(story_id=_.item_id, score=_.score)
+
+    assert dim_documented.columns == {
+        "score": "Story points.",
+        "valid_from": "Timestamp when this version became active.",
+        "valid_to": "Timestamp when this version was superseded (NULL if current).",
+        "is_current": "Custom current flag.",
+    }
+
+    @model(db_schema="marts", materialized="view", primary_key="story_id")
+    def dim_downstream() -> ibis.Table:
+        return dim_documented.table.select(
+            _.story_id, _.valid_from, _.valid_to, _.is_current
+        )
+
+    assert dim_downstream.columns == {
+        "valid_from": "Timestamp when this version became active.",
+        "valid_to": "Timestamp when this version was superseded (NULL if current).",
+        "is_current": "Custom current flag.",
+    }

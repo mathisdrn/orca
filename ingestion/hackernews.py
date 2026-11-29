@@ -47,17 +47,51 @@ def fetch_items_by_window(
 DEFAULT_START_DATE = datetime(2026, 7, 1, tzinfo=UTC)
 
 columns_schema: dict[str, TColumnSchema] = {
-    "item_id": {"data_type": "bigint"},
-    "author": {"data_type": "text"},
-    "created_at": {"data_type": "timestamp"},
-    "parent_id": {"data_type": "bigint"},
-    "text_length": {"data_type": "bigint"},
-    "story_id": {"data_type": "bigint"},
-    "score": {"data_type": "bigint"},
-    "comment_count": {"data_type": "bigint"},
-    "title": {"data_type": "text"},
-    "url": {"data_type": "text"},
-    "type": {"data_type": "text", "partition": True},
+    "item_id": {
+        "data_type": "bigint",
+        "description": "Unique identifier of the Hacker News item.",
+    },
+    "author": {
+        "data_type": "text",
+        "description": "Username of the author.",
+    },
+    "created_at": {
+        "data_type": "timestamp",
+        "description": "Timestamp of when the item was created.",
+    },
+    "parent_id": {
+        "data_type": "bigint",
+        "description": "ID of the parent story or parent comment.",
+    },
+    "text_length": {
+        "data_type": "bigint",
+        "description": "Character length of the item text.",
+    },
+    "story_id": {
+        "data_type": "bigint",
+        "description": "ID of the root parent story.",
+    },
+    "score": {
+        "data_type": "bigint",
+        "description": "Score of the story (points).",
+    },
+    "comment_count": {
+        "data_type": "bigint",
+        "description": "Number of comments on the story.",
+    },
+    "title": {
+        "data_type": "text",
+        "description": "Title of the story.",
+    },
+    "url": {
+        "data_type": "text",
+        "description": "URL of the story.",
+    },
+    "type": {
+        "data_type": "text",
+        "partition": True,
+        "description": "Type of Hacker News item (story, comment, poll, or pollopt).",
+    },
 }
 
 
