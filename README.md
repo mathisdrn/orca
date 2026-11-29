@@ -29,7 +29,7 @@ Orca data warehouse is built around [HackerNews](https://hcker.news/) data. Hack
 
 ## Architecture
 
-<img src="https://github.com/mathisdrn/mathisdrn.github.io/raw/a11a3721b0c3a2213fc710b6ebf69771a5114095/images/orca/orca-warehouse-architecture.png" alt="Orca data warehouse architecture diagram" width="100%">
+<img src="https://github.com/mathisdrn/mathisdrn.github.io/raw/1a96ca67e0e163087b38841d85e6edbad9a2e2dd/images/orca/orca-warehouse-architecture.png" alt="Orca data warehouse architecture diagram" width="100%">
 
 ### Ingestion
 
@@ -89,7 +89,7 @@ The **data lakehouse** architecture effectively separates the **storage** layer 
 
 The warehouse is updated weekly using a **GitHub Actions** workflow that orchestrates the ingestion and transformation pipelines using Dagster.
 
-<img src="https://github.com/mathisdrn/mathisdrn.github.io/raw/7f96ce024b2b8cc1beb54568c24e46e8b504273e/images/orca/orca-lakehouse-execution.png" alt="Orca data lakehouse execution diagram" width="100%">
+<img src="https://github.com/mathisdrn/mathisdrn.github.io/raw/1a96ca67e0e163087b38841d85e6edbad9a2e2dd/images/orca/orca-lakehouse-execution.png" alt="Orca data lakehouse execution diagram" width="100%">
 
 Artifacts generated during the execution are pushed to the repository. This includes the lakehouse (`orca.ducklake` + parquet files) and dagster state (execution history and logs).
 

@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ### Changed
 - Refactored `transformation/models/marts.py` (`stories` and `comments`) to use inline `doc(...)` and inherited `dlt` column descriptions instead of repeating `columns={...}` on `@model`.
 - Documented `doc(...)` + upstream inheritance as the main pattern in `transformation/AGENTS.md`, updated `README.md`, and bumped `pyproject.toml` to `0.8.1`.
+- Updated `README.md` architecture and lakehouse execution diagram links to reflect the current stack (`Ibis`, `Boring Semantic Layer`, `marimo`, `AI agents`, and weekly execution).
 
 ## [0.8.0] - 2026-11-27
 
