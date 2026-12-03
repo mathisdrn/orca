@@ -1,6 +1,6 @@
 [project]
 name = "Orca"
-version = "0.8.1"
+version = "0.8.2"
 description = "Orca is a modern data warehouse implementation built with best-in-class open-source tools."
 readme = "README.md"
 requires-python = ">=3.13"
@@ -50,6 +50,7 @@ dev = [
   "pytest>=8.3.0",  # Unit and integration testing
   "pyyaml>=6.0.3",  # Required for skill-creator scripts
   "ruff>=0.8.0",  # Python linter and formatter
+  "ty>=1.0.0",  # Python type checker
 ]
 
 [build-system]
@@ -148,3 +149,7 @@ convention = "google"
   "logging-string-concat",
   "root-logger-call",
 ]
+
+[tool.ty.src]
+# Exclude external skills type checking.
+exclude = [".agents/skills"]

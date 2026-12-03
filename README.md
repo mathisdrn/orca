@@ -47,7 +47,7 @@ Every week, new stories, comments, and polls are fetched from the [HackerNews Al
 
 ### Transformation
 
-Data is progressively cleaned and structured inside the data warehouse. The `marts` layer contains business-ready tables (materialized as zero-copy views) defined in Python with [Ibis](https://ibis-project.org/) (`transformation/models/marts.py`).
+Data is progressively cleaned and structured inside the data warehouse. The `marts` layer contains business-ready tables (materialized as zero-copy views) defined in Python with [Ibis](https://ibis-project.org/).
 
 <details>
 <summary>More about transformation using Ibis</summary>
@@ -103,7 +103,7 @@ Execution artifacts are git-ignored for local development and testing but force-
 
 ### Semantic layer
 
-Orca uses [Boring Semantic Layer (BSL)](https://github.com/boringdata/boring-semantic-layer) as a Python-native **semantic layer** built on top of [Ibis](https://ibis-project.org/) to define reusable dimensions, measures, and relationships over the `marts` layer (`analytics/model.py`).
+Orca uses [Boring Semantic Layer (BSL)](https://github.com/boringdata/boring-semantic-layer) as a Python-native **semantic layer** built on top of [Ibis](https://ibis-project.org/) to define reusable dimensions, measures, and relationships over the `marts` layer.
 
 
 ### Reporting

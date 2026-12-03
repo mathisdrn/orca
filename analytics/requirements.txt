@@ -4,4 +4,4 @@ ibis-framework[duckdb]>=11.0.0
 polars>=1.35.2
 pyarrow>=22.0.0
 sqlglot<29
-streamlit>=1.54.0
+streamlit>=1.68.0

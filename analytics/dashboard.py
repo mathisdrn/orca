@@ -543,15 +543,15 @@ def _render_weekday_bar_chart(
 
 def _render_breakout_stories_table(df: pl.DataFrame, highlight_col: str) -> None:
     """Render a full-width breakout stories dataframe with clickable HN links."""
-    max_score_val = max(int(df["total_score"].max() or 1), 1)
-    max_comments_val = max(int(df["total_comments"].max() or 1), 1)
+    max_score_val = df["total_score"].max() or 1
+    max_comments_val = df["total_comments"].max() or 1
 
     score_col_cfg = (
         st.column_config.ProgressColumn(
             "Score",
             format="localized",
             min_value=0,
-            max_value=max_score_val,
+            max_value=max_score_val,  # ty: ignore[invalid-argument-type]
             width=100,
         )
         if highlight_col == "total_score"
@@ -562,7 +562,7 @@ def _render_breakout_stories_table(df: pl.DataFrame, highlight_col: str) -> None
             "Comments",
             format="localized",
             min_value=0,
-            max_value=max_comments_val,
+            max_value=max_comments_val,  # ty: ignore[invalid-argument-type]
             width=105,
         )
         if highlight_col == "total_comments"
@@ -809,10 +809,10 @@ else:
         )
 
 if not dow_df.is_empty():
-    max_daily_stories = float(dow_df["avg_daily_stories"].max() or 0.0)
-    max_daily_score = float(dow_df["avg_daily_score"].max() or 0.0)
-    stories_fmt = ",.1f" if max_daily_stories < 10 else ",.0f"
-    score_fmt = ",.1f" if max_daily_score < 10 else ",.0f"
+    max_daily_stories = dow_df["avg_daily_stories"].max() or 0.0
+    max_daily_score = dow_df["avg_daily_score"].max() or 0.0
+    stories_fmt = ",.1f" if max_daily_stories < 10 else ",.0f"  # ty: ignore[unsupported-operator]
+    score_fmt = ",.1f" if max_daily_score < 10 else ",.0f"  # ty: ignore[unsupported-operator]
 
     dow_vol_col, dow_pts_col = st.columns(2)
     with dow_vol_col:

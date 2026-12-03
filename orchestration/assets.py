@@ -141,7 +141,7 @@ def build_model_asset(
         stats: MaterializationStats,
     ) -> Iterator[dg.MaterializeResult | dg.AssetCheckResult]:
         if not stats.rolled_back:
-            mat_metadata: dict[str, object] = {
+            mat_metadata = {
                 "dagster/table_name": table_name,
                 "dagster/row_count": stats.row_count,
                 "dagster/column_schema": table_schema,

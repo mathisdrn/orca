@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import ModuleType
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import dlt
 import duckdb
@@ -82,7 +82,7 @@ def _register_op_doc(op: Any, description: str) -> None:
     )
 
 
-def doc(expr: Any, description: str) -> Callable[[ibis.Table], ir.Value]:
+def doc(expr: Any, description: str) -> ir.Value:
     """Attach an inline column description inside `.select()`, `.mutate()`, or `.aggregate()`."""
     if not isinstance(description, str) or not description.strip():
         raise ValueError(
@@ -92,12 +92,16 @@ def doc(expr: Any, description: str) -> Callable[[ibis.Table], ir.Value]:
     def _resolve(table: ibis.Table) -> ir.Value:
         (bound,) = tuple(table.bind(expr))
         op = bound.op()
-        is_alias = isinstance(op, ops.Alias)
-        inner = op.arg if is_alias else op
+        alias_name = op.name if isinstance(op, ops.Alias) else None
+        inner = op.arg if isinstance(op, ops.Alias) else op
         if isinstance(inner, ops.Field):
             # Clone Field so reused column variables do not share identity with undocumented columns.
             inner = ops.Field(inner.rel, inner.name)
-            bound = ops.Alias(inner, op.name).to_expr() if is_alias else inner.to_expr()
+            bound = (
+                ops.Alias(inner, alias_name).to_expr()
+                if alias_name is not None
+                else inner.to_expr()
+            )
             op = bound.op()
         _register_op_doc(op, description)
         _register_op_doc(inner, description)
@@ -105,7 +109,7 @@ def doc(expr: Any, description: str) -> Callable[[ibis.Table], ir.Value]:
         t_op = table.op()
         if isinstance(t_op, ops.JoinChain):
             links = [lnk.table for lnk in t_op.rest if lnk.how not in ("semi", "anti")]
-            (d1,) = DerefMap.from_targets(t_op).dereference(inner)
+            (d1,) = DerefMap.from_targets(t_op).dereference(inner)  # ty: ignore[invalid-argument-type]
             d2 = d1.replace(peel_join_field, filter=ops.Value)
             (d3,) = DerefMap.from_targets([t_op.first, *links]).dereference(d2)
 
@@ -127,14 +131,14 @@ def doc(expr: Any, description: str) -> Callable[[ibis.Table], ir.Value]:
             finally:
                 del frame
 
-            col_name = kw_name or (op.name if is_alias else bound.get_name())
+            col_name = kw_name or alias_name or bound.get_name()
             join_key = ((id(t_op.first), t_op.rest), col_name, d3)
             weakref.finalize(t_op.first, _join_doc_registry.pop, join_key, None)
             _join_doc_registry[join_key] = description
 
         return bound
 
-    return _resolve
+    return cast(ir.Value, _resolve)
 
 
 @dataclass(frozen=True)
@@ -212,7 +216,9 @@ def register_dlt_source(
     validator_con.execute(f'CREATE SCHEMA IF NOT EXISTS "{escaped_schema}"')
 
     tables: dict[str, ibis.Table] = {}
-    schema_tables = dataset.sqlglot_schema.mapping.get(normalized_schema, {})
+    schema_tables = cast(MappingSchema, dataset.sqlglot_schema).mapping.get(
+        normalized_schema, {}
+    )
     for tbl_name, cols in schema_tables.items():
         if tbl_name.startswith("_dlt") or not cols:
             continue
@@ -427,15 +433,14 @@ def model(
         )
 
     def decorator(fn: Callable[[], ibis.Table]) -> ModelDefinition:
-        if any(m.db_schema == db_schema and m.name == fn.__name__ for m in _models):
-            raise ValueError(
-                f"Model '{db_schema}.{fn.__name__}' is already registered."
-            )
+        model_name: str = getattr(fn, "__name__", type(fn).__name__)
+        if any(m.db_schema == db_schema and m.name == model_name for m in _models):
+            raise ValueError(f"Model '{db_schema}.{model_name}' is already registered.")
 
         expr = fn()
         if not isinstance(expr, ibis.Table):
             raise TypeError(
-                f"Model '{fn.__name__}' must return an ibis.Table, got {type(expr).__name__}."
+                f"Model '{model_name}' must return an ibis.Table, got {type(expr).__name__}."
             )
 
         user_schema = expr.schema()
@@ -467,7 +472,7 @@ def model(
             unknown = [col for col in cols_to_check if col not in user_col_names]
             if unknown:
                 raise ValueError(
-                    f"Model '{db_schema}.{fn.__name__}' references unknown {label} column(s) {unknown}; "
+                    f"Model '{db_schema}.{model_name}' references unknown {label} column(s) {unknown}; "
                     f"available columns: {list(user_schema.names)}"
                 )
 
@@ -475,11 +480,11 @@ def model(
             incremental_key is not None or lookback is not None
         ):
             raise ValueError(
-                f"Model '{db_schema}.{fn.__name__}' with materialized={materialized!r} cannot specify incremental_key or lookback."
+                f"Model '{db_schema}.{model_name}' with materialized={materialized!r} cannot specify incremental_key or lookback."
             )
         if materialized != "incremental" and incremental_strategy != "merge":
             raise ValueError(
-                f"Model '{db_schema}.{fn.__name__}' with materialized={materialized!r} cannot specify incremental_strategy={incremental_strategy!r}."
+                f"Model '{db_schema}.{model_name}' with materialized={materialized!r} cannot specify incremental_strategy={incremental_strategy!r}."
             )
         if materialized != "scd2" and (
             tracked_columns is not None
@@ -487,17 +492,17 @@ def model(
             or scd2_mode != "changes"
         ):
             raise ValueError(
-                f"Model '{db_schema}.{fn.__name__}' with materialized={materialized!r} cannot specify scd2_mode, tracked_columns, or valid_from_col."
+                f"Model '{db_schema}.{model_name}' with materialized={materialized!r} cannot specify scd2_mode, tracked_columns, or valid_from_col."
             )
 
         if materialized == "incremental":
             if incremental_strategy == "merge" and not pk_cols:
                 raise ValueError(
-                    f"Model '{db_schema}.{fn.__name__}' with incremental_strategy='merge' requires primary_key."
+                    f"Model '{db_schema}.{model_name}' with incremental_strategy='merge' requires primary_key."
                 )
             if incremental_strategy == "delete_insert" and not incremental_key:
                 raise ValueError(
-                    f"Model '{db_schema}.{fn.__name__}' with incremental_strategy='delete_insert' requires incremental_key."
+                    f"Model '{db_schema}.{model_name}' with incremental_strategy='delete_insert' requires incremental_key."
                 )
 
         resolved_tracked: tuple[str, ...] = ()
@@ -505,23 +510,23 @@ def model(
         if materialized == "scd2":
             if not pk_cols:
                 raise ValueError(
-                    f"Model '{db_schema}.{fn.__name__}' with materialized='scd2' requires primary_key."
+                    f"Model '{db_schema}.{model_name}' with materialized='scd2' requires primary_key."
                 )
             if scd2_mode == "snapshot" and (incremental_key or lookback):
                 raise ValueError(
-                    f"Model '{db_schema}.{fn.__name__}' with scd2_mode='snapshot' cannot use incremental_key or lookback."
+                    f"Model '{db_schema}.{model_name}' with scd2_mode='snapshot' cannot use incremental_key or lookback."
                 )
             reserved_hits = [col for col in SCD2_META_COLS if col in user_col_names]
             if reserved_hits:
                 raise ValueError(
-                    f"Model '{db_schema}.{fn.__name__}' cannot declare reserved SCD2 columns {reserved_hits}."
+                    f"Model '{db_schema}.{model_name}' cannot declare reserved SCD2 columns {reserved_hits}."
                 )
             if valid_from_col and not (
                 user_schema[valid_from_col].is_timestamp()
                 or user_schema[valid_from_col].is_date()
             ):
                 raise ValueError(
-                    f"Model '{db_schema}.{fn.__name__}' valid_from_col='{valid_from_col}' must be a temporal column, "
+                    f"Model '{db_schema}.{model_name}' valid_from_col='{valid_from_col}' must be a temporal column, "
                     f"got {user_schema[valid_from_col]}."
                 )
             if tracked_columns is not None:
@@ -535,7 +540,7 @@ def model(
                 )
             if not resolved_tracked:
                 raise ValueError(
-                    f"Model '{db_schema}.{fn.__name__}' with materialized='scd2' requires at least one tracked column."
+                    f"Model '{db_schema}.{model_name}' with materialized='scd2' requires at least one tracked column."
                 )
             ts_type = dt.Timestamp(timezone="UTC")
             final_schema = ibis.schema({
@@ -558,7 +563,7 @@ def model(
         ]
         if unknown_docs:
             raise ValueError(
-                f"Model '{db_schema}.{fn.__name__}' references unknown columns {unknown_docs}; "
+                f"Model '{db_schema}.{model_name}' references unknown columns {unknown_docs}; "
                 f"available columns: {list(final_schema.names)}"
             )
 
@@ -592,7 +597,7 @@ def model(
         else:
             ddl_sql = sql_str
 
-        _validate_and_register_ddl(fn.__name__, db_schema, materialized, ddl_sql)
+        _validate_and_register_ddl(model_name, db_schema, materialized, ddl_sql)
 
         resolved_description = (
             description if description is not None else (inspect.getdoc(fn) or "")
@@ -610,7 +615,7 @@ def model(
             valid_from_col,
         )
         definition = ModelDefinition(
-            name=fn.__name__,
+            name=model_name,
             db_schema=db_schema,
             materialized=materialized,
             description=resolved_description,
@@ -632,7 +637,7 @@ def model(
             code_version=code_version,
         )
         for col_name, col_doc in col_docs.items():
-            _column_descriptions[(db_schema, fn.__name__, col_name)] = col_doc
+            _column_descriptions[(db_schema, model_name, col_name)] = col_doc
         _models.append(definition)
         return definition
 

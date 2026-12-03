@@ -1,3 +1,5 @@
+#:tombi lint.disabled = true
+
 [theme]
 base = "light"
 primaryColor = "#D95D1E"
@@ -17,3 +19,6 @@ linkUnderline = false
 
 [browser]
 gatherUsageStats = false
+
+[server]
+maxCacheDataSize = "128mb"

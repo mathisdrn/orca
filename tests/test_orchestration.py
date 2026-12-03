@@ -138,7 +138,7 @@ def test_partitioned_asset_single_and_range_window(
         partition_key_range=dg.PartitionKeyRange("2026-07-02", "2026-07-03"),
         resources={"ducklake": resource},
     )
-    events = list(asset_def(ctx, config=ModelRunConfig()))
+    events = list(asset_def(ctx, config=ModelRunConfig()))  # ty: ignore[invalid-argument-type]
     mat_events = [e for e in events if isinstance(e, dg.MaterializeResult)]
     assert len(mat_events) == 1
     assert mat_events[0].metadata["rows_affected"] == 2

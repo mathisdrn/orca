@@ -20,6 +20,7 @@ This project uses:
 - `duckdb` as the query engine and DuckLake catalog
 - `uv` for Python environment (use `uv run`)
 - `ruff` for linting and formatting
+- `ty` for Python type checking
 - `npx skills` for managing agent skills
 - `gcloud` for Google Cloud platform
 - `npx wrangler` for Cloudflare environment

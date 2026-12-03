@@ -19,9 +19,9 @@ Decide once, at the start of the task:
 
 ## Falling back to the CLI
 
-Falling back is expected, not a failure. The server covers most read paths but leaves real gaps — compute logs, server-side event filtering, fetching a single Issue, asset events and evaluations, schedules, sensors, and secrets among them. Use the CLI whenever the operation you need has no tool, even in the middle of an otherwise MCP-based task.
+Falling back is expected, not a failure. The server covers most read paths but leaves real gaps — compute logs, server-side event filtering, fetching a single Issue, asset events and evaluations, and secrets among them. Use the CLI whenever the operation you need has no tool, even in the middle of an otherwise MCP-based task.
 
-What to avoid is switching paths for the *same* call: do not launch a run through MCP and then launch it again through the CLI, or page through one result set alternating between them.
+What to avoid is switching paths for the _same_ call: do not launch a run through MCP and then launch it again through the CLI, or page through one result set alternating between them.
 
 When you do fall back, keep both paths pointed at the same place:
 
@@ -31,14 +31,15 @@ When you do fall back, keep both paths pointed at the same place:
 ## When an MCP tool fails
 
 - **Authentication or authorization errors** mean the server's session is not valid for the request. Return to the user to ask if they want to execute the equivalent `dg api` command if one exists; otherwise tell the user the Dagster Plus MCP server needs to be reconnected.
-- **A region mismatch presents as an authentication failure.** The bundled server URL is the US region. If the user's organization is in the EU, have them set `DAGSTER_CLOUD_MCP_URL=https://mcp.agent.eu.dagster.cloud/mcp` and reconnect; the US server has no record of an EU organization.
+- **A region mismatch presents as an authentication failure.** The bundled server URL is the US region. If the user's organization is in the EU, have them set the URL for the MCP server to `https://mcp.agent.eu.dagster.cloud/mcp` and reconnect; the US server has no record of an EU organization.
 - **Entitlement errors** ("not available for your organization") mean the feature is disabled for that organization, not that the call was malformed. The CLI reaches the same backend and will fail identically, so report it rather than retrying there.
 
 ## Using the MCP tools
 
 - Nearly every tool takes a required `deployment_name`. Call `list_deployments` first if you don't already know it.
 - Asset keys are passed as **path segment lists** (`["warehouse", "orders"]`), not the slash-separated strings the CLI uses (`warehouse/orders`).
-- Paginated tools (`list_runs`, `get_assets`, `get_run_logs`) return a cursor; pass it back to fetch the next page.
+- Paginated tools (`list_runs`, `get_assets`, `get_run_logs`, `list_asset_partition_keys`, `get_schedule_ticks`, `get_sensor_ticks`) return a cursor; pass it back to fetch the next page.
+- Schedule and sensor names can repeat across repositories. When one does, the name-based schedule and sensor tools fail with "Multiple ... found" and list the matching `location@repository` origins; retry with `code_location_name` and `repository_name` set to the one you mean.
 
 ## Using the `dg api` CLI
 

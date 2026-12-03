@@ -1,66 +1,76 @@
 {
-  "version": 1,
   "skills": {
     "bsl-model-builder": {
-      "source": "boringdata/boring-semantic-layer",
-      "sourceType": "github",
+      "commit": "03efacece61578b1719cef21a841332255454c6f",
+      "computedHash": "16b5036b8cb0583b83deeec1bbd893bb9bd3d28621302c5b465efa702be676fc",
       "skillPath": "docs/md/skills/claude-code/bsl-model-builder/SKILL.md",
-      "computedHash": "076291d9143bbc1d31ccf4835fd07d47ccde3100bb1ba641f803f9ecb4dce895"
+      "source": "boringdata/boring-semantic-layer",
+      "sourceType": "github"
     },
     "bsl-query-expert": {
-      "source": "boringdata/boring-semantic-layer",
-      "sourceType": "github",
+      "commit": "03efacece61578b1719cef21a841332255454c6f",
+      "computedHash": "86241ae81ee2df0c6268acc87e58fd3b255a044597d1adbbd73154ff72bf3f7d",
       "skillPath": "docs/md/skills/claude-code/bsl-query-expert/SKILL.md",
-      "computedHash": "2962da3612f7ad7bea6ed6db44fa6fced6a543bd3a279d7152516813dd06c6fe"
+      "source": "boringdata/boring-semantic-layer",
+      "sourceType": "github"
     },
     "dagster-expert": {
-      "source": "dagster-io/skills",
+      "commit": "a1d89d1750b474150307e5bcde54c93d008e1c32",
+      "computedHash": "da0a37cc6f47a9163225a6e652fbb2fc26b6a27d7b0fa70383dffa473955d3a0",
       "ref": "master",
-      "sourceType": "github",
       "skillPath": "plugins/dagster/skills/dagster-expert/SKILL.md",
-      "computedHash": "c3f631f1c606a6c90e848508490e5cc04bd193e3c32d32f9f6b1bfa33ccc380f"
+      "source": "dagster-io/skills",
+      "sourceType": "github"
     },
     "duckdb-docs": {
-      "source": "duckdb/duckdb-skills",
-      "sourceType": "github",
+      "commit": "44dfbbb414e54187964a2212eae28495f6ae21d9",
+      "computedHash": "d907581e423d89fc2acdc02079901cae357193cf1599fb42415da7c30df2e4cc",
       "skillPath": "skills/duckdb-docs/SKILL.md",
-      "computedHash": "6aa9b9d013487eace5398a0e035cf5ee3efd220b34349a46e7c335cf079f7e66"
+      "source": "duckdb/duckdb-skills",
+      "sourceType": "github"
     },
     "find-skills": {
-      "source": "vercel-labs/skills",
-      "sourceType": "github",
+      "commit": "48b26c69ffee94fe2208b77230204f5200d76a80",
+      "computedHash": "7bc223e2aafbdbf6e50ea243ba6ef67fe432bb069ab439fea0390795dac0bf7f",
       "skillPath": "skills/find-skills/SKILL.md",
-      "computedHash": "b146008599c31057cef1c145774cea5d5afb30e8f43fa802e47a4b461419aaaf"
+      "source": "vercel-labs/skills",
+      "sourceType": "github"
     },
     "marimo-notebook": {
-      "source": "marimo-team/skills",
-      "sourceType": "github",
+      "commit": "d5783f16066d6b05576e8a8637466c11f2433734",
+      "computedHash": "98100c34dde8ed5f5400bd8183d2401d41877ed43ab7a7e4faa798511ca6f44d",
       "skillPath": "skills/marimo-notebook/SKILL.md",
-      "computedHash": "d843af038a49245369d9a91b8dda531a0d58882bc06623604b673cb144588edd"
+      "source": "marimo-team/skills",
+      "sourceType": "github"
     },
     "motherduck-duckdb-sql": {
-      "source": "motherduckdb/agent-skills",
-      "sourceType": "github",
+      "commit": "5747eebd43c54c4bc69a36bfc3765bc5319e8432",
+      "computedHash": "2d799fc0d0ad9c2a6a58a64a9ccf6ce0950c5acf521d63a0076550bdc14ccdb2",
       "skillPath": "skills/motherduck-duckdb-sql/SKILL.md",
-      "computedHash": "36ae9624a622d8b435c4d46e2f5dd98dae53d42e0b34937360d3c37ec4bf7f02"
+      "source": "motherduckdb/agent-skills",
+      "sourceType": "github"
     },
     "motherduck-load-data": {
-      "source": "motherduckdb/agent-skills",
-      "sourceType": "github",
+      "commit": "5747eebd43c54c4bc69a36bfc3765bc5319e8432",
+      "computedHash": "7fca869e20526619ec194bba6ea6a9d3be3c4134fd47f404d3954ea7feadbc3f",
       "skillPath": "skills/motherduck-load-data/SKILL.md",
-      "computedHash": "2fbf5d51c4731f4d6b04093bdf232a7ee45d882adee0a079d722338db2b5bb11"
+      "source": "motherduckdb/agent-skills",
+      "sourceType": "github"
     },
     "motherduck-model-data": {
-      "source": "motherduckdb/agent-skills",
-      "sourceType": "github",
+      "commit": "5747eebd43c54c4bc69a36bfc3765bc5319e8432",
+      "computedHash": "3b61e604d05dd032c35ba9e9c2b2b8227142da54398923603cc4620542b6ff3a",
       "skillPath": "skills/motherduck-model-data/SKILL.md",
-      "computedHash": "cb2412a783710b25003a8aea0f12b684c4b26fd5a76685dc5e52841d47b4daff"
+      "source": "motherduckdb/agent-skills",
+      "sourceType": "github"
     },
     "skill-creator": {
-      "source": "anthropics/skills",
-      "sourceType": "github",
+      "commit": "6e83444ffacecd38b93d1be8381967de84a427f6",
+      "computedHash": "2d7f889e6ae93c6c27d699856942c336b5b8644537496987d5571043d059b1dc",
       "skillPath": "skills/skill-creator/SKILL.md",
-      "computedHash": "5ea13a6d9f0d4bb694405d79acd00cadec0d21bb138c4dd10fcf3c500cb835c2"
+      "source": "anthropics/skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
