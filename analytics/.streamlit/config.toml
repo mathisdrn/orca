@@ -21,4 +21,4 @@ linkUnderline = false
 gatherUsageStats = false
 
 [server]
-maxCacheDataSize = "128mb"
+maxCacheDataSize = "256mb"

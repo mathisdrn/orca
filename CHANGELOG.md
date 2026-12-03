@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Added
 - Configured `ty` (`>=1.0.0`) Python type checking in `pyproject.toml` and `AGENTS.md`.
-- Added `server.maxCacheDataSize = "128mb"` in `analytics/.streamlit/config.toml` to bound in-memory `@st.cache_data` usage.
+- Added `server.maxCacheDataSize = "256mb"` in `analytics/.streamlit/config.toml` to bound in-memory `@st.cache_data` usage.
 
 ### Changed
 - Upgraded dependencies (`dlt` `v1.33.0`, `dagster` `v1.13.31`, `polars` `v2.2.0`, `pyarrow` `v26.0.1`, `streamlit` `v1.68.0`, `marimo` `v0.26.0`, `ruff` `v0.17.6`, `ty` `v1.1.0`), synced agent skills, and resolved `ty` static type-checking annotations across `transformation/`, `orchestration/`, `analytics/`, and `tests/`.
