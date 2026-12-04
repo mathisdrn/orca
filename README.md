@@ -123,7 +123,7 @@ Orca includes `AGENTS.MD` files throughout the codebase to provide context and d
 
 Orca bakes domain knowledge, context and documentation into the project structure:
 - `AGENTS.MD` files provide specific context relevant to the folder they are located in.
-- `SKILLS` files describe workflows and tool-specific knowledge (`bsl-model-builder`, `bsl-query-expert`, `dagster-expert`, `duckdb-docs`, etc.).
+- `SKILLS` files describe workflows and tool-specific knowledge (`dagster-expert`, `duckdb-docs`, `bsl-model-builder`, etc.).
 
 ## Get started
 
@@ -150,6 +150,8 @@ orca/
 ├── .agents/             # Agent skills
 ├── .github/             # GitHub Actions workflows
 ├── analytics/           # Dashboards and BSL semantic models
+│   ├── model.py         # Pure BSL semantic models (stories & comments)
+│   └── dashboard.py     # Streamlit interactive dashboard
 ├── deployment/          # Serverless deployment (Cloud Run & Cloudflare Worker)
 ├── ingestion/           # dlt ingestion pipelines and configurations
 ├── orchestration/       # Dagster orchestration resources, assets, and definitions

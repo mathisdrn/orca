@@ -1,6 +1,6 @@
 [project]
 name = "Orca"
-version = "0.8.2"
+version = "0.8.3"
 description = "Orca is a modern data warehouse implementation built with best-in-class open-source tools."
 readme = "README.md"
 requires-python = ">=3.13"
@@ -28,7 +28,7 @@ dependencies = [
   "pandas>=2.3.3",  # DataFrame manipulation library
   "polars>=1.35.2",  # DataFrame manipulation library
   "pyarrow>=22.0.0",  # Columnar format (used by dlt, DuckDB, Polars & Streamlit)
-  "streamlit>=1.54.0",  # Python web data app
+  "streamlit>=1.68.0",  # Python web data app
 ]
 
 [dependency-groups]

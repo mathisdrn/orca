@@ -179,12 +179,25 @@ class ModelDefinition:
         return tuple(col for col in self.ibis_schema.names if col not in SCD2_META_COLS)
 
 
-def get_models(*_modules: ModuleType) -> tuple[ModelDefinition, ...]:
-    """Return all registered transformation models in registration order.
+def get_models(*modules: ModuleType) -> tuple[ModelDefinition, ...]:
+    """Return registered transformation models in registration order.
 
-    Callers may pass imported model modules (e.g. ``get_models(marts)``) to ensure those
-    modules are loaded before reading the registry.
+    When model modules (e.g. ``get_models(marts)``) are passed, extracts
+    ``ModelDefinition`` attributes directly from those modules so definitions
+    remain available even if ``reset_registry()`` cleared global test state.
     """
+    if modules:
+        seen: set[tuple[str, str]] = set()
+        found: list[ModelDefinition] = []
+        for mod in modules:
+            for val in vars(mod).values():
+                if (
+                    isinstance(val, ModelDefinition)
+                    and (val.db_schema, val.name) not in seen
+                ):
+                    seen.add((val.db_schema, val.name))
+                    found.append(val)
+        return tuple(found)
     return tuple(_models)
 
 

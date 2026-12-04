@@ -284,3 +284,16 @@ def test_hackernews_dlt_asset_exposes_column_schema() -> None:
     assert by_name["item_id"].constraints.unique is True
     assert by_name["author"].constraints.nullable is True
     assert by_name["author"].constraints.unique is False
+
+
+def test_top_level_definitions_resolves_all_assets() -> None:
+    """Top-level Dagster Definitions retains raw and mart assets even after reset_registry()."""
+    from orchestration.definitions import defs
+
+    keys = {spec.key.to_user_string() for spec in defs.resolve_all_asset_specs()}
+    assert keys == {
+        "hackernews_source_items",
+        "raw/items",
+        "marts/stories",
+        "marts/comments",
+    }

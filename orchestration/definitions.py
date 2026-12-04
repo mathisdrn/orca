@@ -1,3 +1,4 @@
+import importlib.util
 from pathlib import Path
 
 import dagster as dg
@@ -10,6 +11,11 @@ from transformation.models import marts
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DUCKLAKE_PATH = PROJECT_ROOT / "storage" / "orca.ducklake"
+
+if importlib.util.find_spec("boring_semantic_layer") is not None:
+    from analytics.model import validate_semantic_models
+
+    validate_semantic_models()
 
 defs = dg.Definitions(
     assets=[

@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.3] - 2026-12-04
+
+### Added
+- Added `validate_semantic_models()` in `analytics/model.py` and wired it into `orchestration/definitions.py` (when `boring-semantic-layer` is installed) so `dg check defs` and `pytest` dry-run all grouped and ungrouped BSL dimensions and measures against `marts.stories` and `marts.comments`.
+- Added `tests/test_analytics.py` covering offline BSL contract validation, missing/incompatible mart column detection, and end-to-end Streamlit `AppTest` dashboard execution over in-memory DuckDB tables.
+- Added `test_top_level_definitions_resolves_all_assets` in `tests/test_orchestration.py`.
+
+### Changed
+- Refactored `analytics/model.py` to export top-level unbound BSL semantic tables (`stories`, `comments`) via `build_semantic_models(...)` over `transformation.models.marts`, with thread-safe `get_connection()` / `execute_polars()` guarded by `_DB_LOCK` (`threading.RLock()`).
+- Streamlined `analytics/dashboard.py` to run BSL queries inline next to each UI section through a SQL+connection-keyed `@st.cache_data` helper.
+- Updated `transformation/engine/compiler.py` (`get_models(*modules)`) to extract `ModelDefinition` attributes directly from passed modules so definitions remain intact after `reset_registry()` in tests.
+- Added `dlt[ducklake]>=1.29.0` to `analytics/requirements.txt`, bumped `streamlit>=1.68.0` in `pyproject.toml`, and updated `README.md` and `analytics/AGENTS.md`.
+
 ## [0.8.2] - 2026-12-03
 
 ### Added
