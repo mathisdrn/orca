@@ -1,6 +1,6 @@
 [project]
 name = "Orca"
-version = "0.8.3"
+version = "0.8.4"
 description = "Orca is a modern data warehouse implementation built with best-in-class open-source tools."
 readme = "README.md"
 requires-python = ">=3.13"
@@ -23,6 +23,7 @@ dependencies = [
   "duckdb-cli>=1.5.0,<2",  # DuckDB CLI
 
   # Analytics & Reporting
+  "altair>=6.0.0",  # Declarative statistical visualizations
   "boring-semantic-layer>=0.3.19",  # Semantic layer
   "marimo>=0.23.8",  # Notebook-style data analysis
   "pandas>=2.3.3",  # DataFrame manipulation library
@@ -111,6 +112,7 @@ ignore = [
 extend-immutable-calls = ["dlt.sources.incremental"]
 
 [tool.ruff.lint.flake8-import-conventions.aliases]
+altair = "alt"
 dagster = "dg"
 dlt = "dlt"
 duckdb = "duckdb"

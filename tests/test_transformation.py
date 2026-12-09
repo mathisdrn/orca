@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import ibis
 import pytest
@@ -322,12 +322,13 @@ def test_incremental_date_window_coercion(ducklake_con, make_raw_items) -> None:
 
     materialize_model(con, daily_events)
     con.execute("UPDATE raw.items SET score = 99 WHERE item_id = 2")
+    plus2 = timezone(timedelta(hours=2))
     s2 = materialize_model(
         con,
         daily_events,
         window=(
-            datetime(2026, 7, 2, 0, 0, tzinfo=UTC),
-            datetime(2026, 7, 3, 0, 0, tzinfo=UTC),
+            datetime(2026, 7, 2, 2, 0, tzinfo=plus2),
+            datetime(2026, 7, 3, 2, 0, tzinfo=plus2),
         ),
     )
     assert s2.rows_affected == 1
@@ -563,6 +564,121 @@ def test_model_rejects_inapplicable_mode_kwargs(make_raw_items) -> None:
         def bad_scd2_mode() -> ibis.Table:
             return raw.select(story_id=_.item_id, score=_.score)
 
+    with pytest.raises(ValueError, match="lookback must be non-negative"):
+
+        @model(
+            db_schema="marts",
+            materialized="incremental",
+            incremental_key="updated_at",
+            lookback=timedelta(hours=-1),
+            primary_key="story_id",
+        )
+        def bad_neg_lookback() -> ibis.Table:
+            return raw.select(story_id=_.item_id, updated_at=_.updated_at)
+
+    with pytest.raises(ValueError, match="requires a whole-day lookback"):
+
+        @model(
+            db_schema="marts",
+            materialized="incremental",
+            incremental_strategy="delete_insert",
+            incremental_key="updated_date",
+            lookback=timedelta(hours=12),
+        )
+        def bad_subday_date_lookback() -> ibis.Table:
+            return raw.select(story_id=_.item_id, updated_date=_.updated_at.date())
+
+
+def test_utc_timezone_enforced_and_empty_delta_short_circuit(
+    ducklake_con, make_raw_items
+) -> None:
+    con = ducklake_con[0]
+    con.execute("SET TimeZone = 'Europe/Berlin'")
+    con.execute(
+        "INSERT INTO raw.items VALUES (1, 'alice', 10, 'Late UTC', TIMESTAMPTZ '2026-07-01 23:30:00+00', 'story')"
+    )
+    raw = make_raw_items()
+
+    @model(
+        db_schema="marts",
+        materialized="incremental",
+        incremental_strategy="merge",
+        incremental_key="updated_at",
+        primary_key="story_id",
+    )
+    def utc_stories() -> ibis.Table:
+        return raw.select(
+            story_id=_.item_id,
+            updated_at=_.updated_at,
+            updated_date=_.updated_at.date(),
+        )
+
+    s1 = materialize_model(con, utc_stories)
+    assert s1.row_count == 1
+    stored_date = con.execute(
+        "SELECT updated_date FROM marts.utc_stories WHERE story_id = 1"
+    ).fetchall()[0][0]
+    assert stored_date == datetime(2026, 7, 1, tzinfo=UTC).date()
+
+    # Empty incoming batch above watermark short-circuits MERGE and emits zero new DuckLake snapshots
+    snaps_before = len(con.execute("FROM orca.snapshots()").fetchall())
+    s_noop = materialize_model(
+        con,
+        utc_stories,
+        window=(
+            datetime(2026, 7, 5, 0, 0, tzinfo=UTC),
+            datetime(2026, 7, 6, 0, 0, tzinfo=UTC),
+        ),
+    )
+    snaps_after = len(con.execute("FROM orca.snapshots()").fetchall())
+    assert s_noop.rows_affected == 0
+    assert s_noop.row_count == 1
+    assert snaps_after == snaps_before
+
+    # SCD2 changes mode short-circuits 0-row delta; SCD2 snapshot mode expires active rows on 0-row source
+    @model(
+        db_schema="marts",
+        materialized="scd2",
+        scd2_mode="changes",
+        primary_key="story_id",
+        incremental_key="updated_at",
+    )
+    def scd_changes() -> ibis.Table:
+        return raw.select(story_id=_.item_id, score=_.score, updated_at=_.updated_at)
+
+    materialize_model(con, scd_changes)
+    scd_snaps_before = len(con.execute("FROM orca.snapshots()").fetchall())
+    scd_noop = materialize_model(
+        con,
+        scd_changes,
+        window=(
+            datetime(2026, 7, 5, 0, 0, tzinfo=UTC),
+            datetime(2026, 7, 6, 0, 0, tzinfo=UTC),
+        ),
+    )
+    assert scd_noop.rows_affected == 0
+    assert len(con.execute("FROM orca.snapshots()").fetchall()) == scd_snaps_before
+
+    @model(
+        db_schema="marts",
+        materialized="scd2",
+        scd2_mode="snapshot",
+        primary_key="story_id",
+    )
+    def scd_snap() -> ibis.Table:
+        return raw.select(story_id=_.item_id, score=_.score)
+
+    materialize_model(con, scd_snap)
+    con.execute("DELETE FROM raw.items")
+    scd_expired = materialize_model(con, scd_snap)
+    assert scd_expired.rows_affected == 1
+    assert (
+        con.execute(
+            "SELECT count(*) FROM marts.scd_snap WHERE is_current = TRUE"
+        ).fetchall()[0][0]
+        == 0
+    )
+
 
 def test_inline_doc_and_upstream_description_inheritance(
     ducklake_con, make_raw_items
@@ -729,4 +845,16 @@ def test_doc_edge_cases_joins_windows_reused_vars_self_view_and_scd2_defaults(
         "valid_from": "Timestamp when this version became active.",
         "valid_to": "Timestamp when this version was superseded (NULL if current).",
         "is_current": "Custom current flag.",
+    }
+
+    @model(db_schema="marts", materialized="view")
+    def unioned_stories() -> ibis.Table:
+        """Set operations preserve inline and upstream column descriptions."""
+        left = raw.select(story_id=doc(_.item_id, "Union ID."), author=_.author)
+        right = raw.select(story_id=_.item_id, author=_.author)
+        return left.union(right)
+
+    assert unioned_stories.columns == {
+        "story_id": "Union ID.",
+        "author": "Author username.",
     }

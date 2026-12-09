@@ -23,6 +23,7 @@ def ducklake_con(tmp_path: Path):
     catalog = tmp_path / "test.ducklake"
     files_dir = tmp_path / "test.ducklake.files"
     con = duckdb.connect()
+    con.execute("SET TimeZone = 'UTC'")
     con.execute("LOAD ducklake")
     con.execute(
         f"ATTACH 'ducklake:{catalog.as_posix()}' AS orca "

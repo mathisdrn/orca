@@ -1,3 +1,4 @@
+altair>=6.0.0
 boring-semantic-layer>=0.3.19
 dlt[ducklake]>=1.29.0
 duckdb>=1.4.2,<2

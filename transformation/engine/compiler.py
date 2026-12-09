@@ -11,10 +11,11 @@ from typing import Any, Literal, cast
 import dlt
 import duckdb
 import ibis
+import sqlglot
 from ibis.expr import datatypes as dt
 from ibis.expr import operations as ops
 from ibis.expr import types as ir
-from ibis.expr.operations.relations import DatabaseTable, UnboundTable
+from ibis.expr.operations.relations import DatabaseTable, Set, UnboundTable
 from ibis.expr.rewrites import DerefMap, peel_join_field
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
@@ -55,7 +56,7 @@ def _get_validator_connection() -> duckdb.DuckDBPyConnection:
     global _validator_con
     if _validator_con is None:
         con = duckdb.connect()
-        con.execute("ATTACH ':memory:' AS orca; USE orca;")
+        con.execute("SET TimeZone = 'UTC'; ATTACH ':memory:' AS orca; USE orca;")
         _validator_con = con
     return _validator_con
 
@@ -312,6 +313,10 @@ def _resolve_column_doc(rel_op: ops.Relation, col_name: str) -> str | None:
         ):
             cur_rel = cur_rel.parent
             continue
+        elif isinstance(cur_rel, Set):
+            return _resolve_column_doc(cur_rel.left, cur_col) or _resolve_column_doc(
+                cur_rel.right, cur_col
+            )
         else:
             return None
 
@@ -335,10 +340,18 @@ def _extract_column_lineage(
     expr: ibis.Table, sql_str: str
 ) -> dict[str, list[tuple[str, str, str]]]:
     """Infer upstream (schema, table, column) dependencies per output column using sqlglot."""
+    try:
+        parsed_sql = sqlglot.parse_one(sql_str, read="duckdb")
+    except SqlglotError as exc:
+        logger.warning("Could not parse compiled SQL for lineage extraction: %s", exc)
+        return {out_col: [] for out_col in expr.columns}
+
     lineage_map: dict[str, list[tuple[str, str, str]]] = {}
     for out_col in expr.columns:
         try:
-            node = lineage(out_col, sql_str, schema=_sqlglot_schema, dialect="duckdb")
+            node = lineage(
+                out_col, parsed_sql, schema=_sqlglot_schema, dialect="duckdb"
+            )
         except SqlglotError as exc:
             logger.warning(
                 "Could not extract sqlglot lineage for column '%s': %s", out_col, exc
@@ -507,6 +520,20 @@ def model(
             raise ValueError(
                 f"Model '{db_schema}.{model_name}' with materialized={materialized!r} cannot specify scd2_mode, tracked_columns, or valid_from_col."
             )
+
+        if lookback is not None:
+            if lookback < timedelta(0):
+                raise ValueError(
+                    f"Model '{db_schema}.{model_name}' lookback must be non-negative, got {lookback!r}."
+                )
+            if (
+                incremental_key is not None
+                and user_schema[incremental_key].is_date()
+                and lookback != timedelta(days=lookback.days)
+            ):
+                raise ValueError(
+                    f"Model '{db_schema}.{model_name}' has DATE incremental_key='{incremental_key}' and requires a whole-day lookback, got {lookback!r}."
+                )
 
         if materialized == "incremental":
             if incremental_strategy == "merge" and not pk_cols:

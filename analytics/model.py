@@ -1,15 +1,18 @@
+import datetime as dt
 import functools
 import threading
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import ibis
 import polars as pl
-from boring_semantic_layer import SemanticTable, to_semantic_table
+from boring_semantic_layer import Dimension, Measure, SemanticTable, to_semantic_table
 from ibis import _
 from ibis.backends.duckdb import Backend as DuckDBBackend
 from ibis.expr import operations as ops
 
+from transformation.engine.compiler import ModelDefinition
 from transformation.models import marts
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -19,83 +22,162 @@ FILES_DIR = PROJECT_ROOT / "storage" / "orca.ducklake.files"
 _DB_LOCK = threading.RLock()
 
 
+def _to_utc_date(value: dt.date | dt.datetime) -> dt.date:
+    """Normalize a date or datetime bound into a UTC calendar date."""
+    if isinstance(value, dt.datetime):
+        return (
+            value.astimezone(dt.UTC).date()
+            if value.tzinfo is not None
+            else value.date()
+        )
+    return value
+
+
+def in_utc_date_range(
+    ts: Any,
+    start_date: dt.date,
+    end_date: dt.date,
+) -> Any:
+    """Build a half-open UTC timestamp predicate [start_date, end_date + 1 day) for DuckLake scan pushdown."""
+    start_d = _to_utc_date(start_date)
+    end_d = _to_utc_date(end_date)
+    start_ts = dt.datetime.combine(start_d, dt.time.min, tzinfo=dt.UTC)
+    end_ts = dt.datetime.combine(
+        end_d + dt.timedelta(days=1), dt.time.min, tzinfo=dt.UTC
+    )
+    return (ts >= start_ts) & (ts < end_ts)
+
+
+def _mart_dims(mart_def: ModelDefinition, *cols: str) -> dict[str, Dimension]:
+    """Bind pass-through mart columns as BSL dimensions inheriting mart descriptions."""
+    return {
+        col: Dimension(
+            expr=getattr(_, col),
+            description=mart_def.columns.get(col),
+        )
+        for col in cols
+    }
+
+
 def build_semantic_models(
     stories_tbl: ibis.Table,
     comments_tbl: ibis.Table,
 ) -> tuple[SemanticTable, SemanticTable]:
     """Build the stories and comments BSL semantic tables over any Ibis table inputs."""
     stories = (
-        to_semantic_table(stories_tbl, name="stories")
+        to_semantic_table(
+            stories_tbl,
+            name="stories",
+            description=marts.stories.description,
+        )
         .with_dimensions(
-            story_id=_.story_id,
-            author=_.author,
-            created_at=_.created_at,
-            day=_.created_at.truncate("D"),
-            week=_.created_at.truncate("W"),
+            **_mart_dims(
+                marts.stories,
+                "story_id",
+                "author",
+                "created_at",
+                "title",
+                "url",
+                "domain",
+                "story_type",
+                "hn_url",
+            ),
+            day=_.created_at.date(),
+            week=_.created_at.truncate("W").date(),
             hour_of_day=_.created_at.hour(),
+            day_of_week_index=_.created_at.day_of_week.index(),
             day_of_week=_.created_at.day_of_week.full_name(),
-            title=_.title,
-            url=_.url,
-            domain=_.url
-            .lower()
-            .re_extract(r"https?://(?:www\.)?([^/?#:]+)", 1)
-            .nullif(""),
             is_discussed=_.comment_count > 0,
-            is_traction=_.score >= 10,
-            story_type=ibis.cases(
-                (_.story_id.isnull(), None),
-                (_.title.startswith("Show HN:"), "Show HN"),
-                (_.title.startswith("Ask HN:"), "Ask HN"),
-                (_.title.startswith("Tell HN:"), "Tell HN"),
-                (_.title.startswith("Launch HN:"), "Launch HN"),
-                (_.url.isnull(), "Self-Post"),
-                else_="Link",
+            is_traction=Dimension(
+                expr=_.score >= 10,
+                description="Whether the story reached at least 10 points.",
             ),
         )
         .with_measures(
             story_count=_.count(),
             unique_author_count=_.author.nunique(),
             total_score=_.score.sum().fill_null(0),
-            avg_score=_.score.mean(),
-            median_score=_.score.median(),
-            max_score=_.score.max(),
+            avg_score=_.score.mean().fill_null(0.0),
+            median_score=_.score.median().fill_null(0.0),
+            max_score=_.score.max().fill_null(0),
             total_comments=_.comment_count.sum().fill_null(0),
-            avg_comments=_.comment_count.mean(),
-            comments_per_point=_.total_comments / _.total_score.nullif(0),
-            story_share=_.story_count / _.all(_.story_count),
+            avg_comments=_.comment_count.mean().fill_null(0.0),
+            comments_per_point=Measure(
+                expr=(_.total_comments / _.total_score.nullif(0)).fill_null(0.0),
+                description="Total story comments divided by total score (debate intensity).",
+            ),
+            story_share=Measure(
+                expr=(_.story_count / _.all(_.story_count).nullif(0) * 100).fill_null(
+                    0.0
+                ),
+                description="Percentage share of stories out of all matching stories (0–100).",
+            ),
             discussed_story_count=_.is_discussed.sum().fill_null(0),
-            discussion_rate=_.discussed_story_count / _.story_count.nullif(0),
+            discussion_rate=Measure(
+                expr=(
+                    _.discussed_story_count / _.story_count.nullif(0) * 100
+                ).fill_null(0.0),
+                description="Percentage of stories with at least one comment (0–100).",
+            ),
             traction_story_count=_.is_traction.sum().fill_null(0),
-            traction_rate=_.traction_story_count / _.story_count.nullif(0),
+            traction_rate=Measure(
+                expr=(_.traction_story_count / _.story_count.nullif(0) * 100).fill_null(
+                    0.0
+                ),
+                description="Percentage of stories reaching at least 10 points (0–100).",
+            ),
             min_created_at=_.created_at.min(),
             max_created_at=_.created_at.max(),
         )
     )
 
     comments = (
-        to_semantic_table(comments_tbl, name="comments")
+        to_semantic_table(
+            comments_tbl,
+            name="comments",
+            description=marts.comments.description,
+        )
         .with_dimensions(
-            comment_id=_.comment_id,
-            author=_.author,
-            created_at=_.created_at,
-            day=_.created_at.truncate("D"),
-            week=_.created_at.truncate("W"),
+            **_mart_dims(
+                marts.comments,
+                "comment_id",
+                "author",
+                "created_at",
+                "parent_id",
+                "story_id",
+                "is_top_level",
+            ),
+            day=_.created_at.date(),
+            week=_.created_at.truncate("W").date(),
             hour_of_day=_.created_at.hour(),
+            day_of_week_index=_.created_at.day_of_week.index(),
             day_of_week=_.created_at.day_of_week.full_name(),
-            parent_id=_.parent_id,
-            story_id=_.story_id,
-            is_top_level=_.parent_id == _.story_id,
         )
         .with_measures(
             comment_count=_.count(),
             unique_author_count=_.author.nunique(),
-            top_level_comment_count=(_.parent_id == _.story_id).sum().fill_null(0),
-            nested_comment_count=(_.parent_id != _.story_id).sum().fill_null(0),
-            top_level_rate=_.top_level_comment_count / _.comment_count.nullif(0),
-            nested_rate=_.nested_comment_count / _.comment_count.nullif(0),
-            avg_comment_length=_.text_length.mean(),
-            median_comment_length=_.text_length.median(),
-            comment_share=_.comment_count / _.all(_.comment_count),
+            top_level_comment_count=_.is_top_level.sum().fill_null(0),
+            nested_comment_count=(~_.is_top_level).sum().fill_null(0),
+            top_level_rate=Measure(
+                expr=(
+                    _.top_level_comment_count / _.comment_count.nullif(0) * 100
+                ).fill_null(0.0),
+                description="Percentage of comments replying directly to the root story (0–100).",
+            ),
+            nested_rate=Measure(
+                expr=(
+                    _.nested_comment_count / _.comment_count.nullif(0) * 100
+                ).fill_null(0.0),
+                description="Percentage of comments replying to another comment (0–100).",
+            ),
+            avg_comment_length=_.text_length.mean().fill_null(0.0),
+            median_comment_length=_.text_length.median().fill_null(0.0),
+            comment_share=Measure(
+                expr=(
+                    _.comment_count / _.all(_.comment_count).nullif(0) * 100
+                ).fill_null(0.0),
+                description="Percentage share of comments out of all matching comments (0–100).",
+            ),
             min_created_at=_.created_at.min(),
             max_created_at=_.created_at.max(),
         )
@@ -137,10 +219,11 @@ def get_connection(
         return _open_connection(db_path, files_dir)
 
 
-def execute_polars(expr: ibis.Table) -> pl.DataFrame:
-    """Execute an Ibis table expression against DuckLake under the shared module lock."""
+def execute_polars(expr: ibis.Table | SemanticTable) -> pl.DataFrame:
+    """Execute an Ibis or BSL table expression against DuckLake under the shared module lock."""
+    table_expr = expr.to_untagged() if isinstance(expr, SemanticTable) else expr
     with _DB_LOCK:
-        return get_connection().to_polars(expr)
+        return get_connection().to_polars(table_expr)
 
 
 def validate_semantic_models(

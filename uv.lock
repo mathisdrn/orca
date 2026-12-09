@@ -2197,9 +2197,10 @@ wheels = [
 
 [[package]]
 name = "orca"
-version = "0.8.3"
+version = "0.8.4"
 source = { editable = "." }
 dependencies = [
+    { name = "altair" },
     { name = "boring-semantic-layer" },
     { name = "dagster" },
     { name = "dagster-dg-cli" },
@@ -2237,6 +2238,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "altair", specifier = ">=6.0.0" },
     { name = "boring-semantic-layer", specifier = ">=0.3.19" },
     { name = "dagster", specifier = ">=1.12.14" },
     { name = "dagster-dg-cli", specifier = ">=1.12.14" },

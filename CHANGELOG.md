@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.4] - 2026-12-09
+
+### Added
+- Added reusable Ibis entity helpers (`extract_domain`, `classify_story`) and enriched `marts.stories` (`domain`, `story_type`, `hn_url`) and `marts.comments` (non-null boolean `is_top_level`) in `transformation/models/marts.py` with inline `doc(...)` descriptions.
+- Added `in_utc_date_range()` and `_mart_dims()` in `analytics/model.py` to push half-open UTC timestamp filters directly into `DUCKLAKE_SCAN`, inherit pass-through column descriptions from `marts`, and attach selective domain descriptions on BSL measures/dimensions.
+- Added `day_of_week_index` (`0=Mon..6=Sun`) on BSL semantic tables and `Set` (`union` / `intersect` / `difference`) column documentation inheritance plus whole-day `DATE` `lookback` validation in `transformation/engine/compiler.py`.
+
+### Changed
+- Replaced raw SQL check and watermark string interpolation in `transformation/engine/executor.py` and `transformation/engine/sql.py` with typed Ibis expressions (`uniqueness_expr`), short-circuited empty incoming delta batches and unchanged `COMMENT ON` metadata so 0-row deltas create zero DuckLake snapshots, pre-parsed SQL once per model in `_extract_column_lineage`, and replaced private `duckdb_compiler.to_sqlglot` calls with public `ibis.to_sql` + `sqlglot.parse_one`.
+- Standardized BSL measures in `analytics/model.py` on null-safe `.fill_null(0.0)` and `0–100` percentage scales with native `DATE` `day` / `week` dimensions, added explicit `altair>=6.0.0`, and streamlined `analytics/dashboard.py` (`1,101` → `~680` lines) by replacing hand-crafted Vega-Lite JSON with `altair`, removing `.to_untagged().mutate(...)` and `.rename(...)` boilerplate, and adding `_num` / `_pct` / `_bar` / `_table` helpers while preserving zero-filled date/hour/weekday spines.
+
+### Fixed
+- Enforced `SET TimeZone = 'UTC'` across DuckDB sessions (`orchestration/resources.py`, `transformation/engine/compiler.py`, `transformation/engine/executor.py`, and `tests/conftest.py`) and normalized timezone-aware `datetime` partition bounds to UTC dates so temporal Ibis expressions evaluate identically across local timezones and CI.
+
 ## [0.8.3] - 2026-12-04
 
 ### Added

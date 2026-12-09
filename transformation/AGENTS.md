@@ -3,11 +3,11 @@
 Typed Python/Ibis transformations compiled to DuckLake views and tables.
 
 ## Engine API & structure
-- `engine/sql.py`: Pure `sqlglot` AST builders for dynamic DDL/DML (`ALTER TABLE ADD COLUMN`, `MERGE INTO`, `DELETE + INSERT`, and two-step `SCD2`) plus DuckDB relation/comment/uniqueness SQL helpers.
-- `engine/compiler.py`: Domain-agnostic, Dagster-free compiler & registry (`register_dlt_source`, `@model`, `doc`, `get_models`, `reset_registry`, `ModelDefinition`).
-- `engine/executor.py`: Transactional DuckDB/DuckLake materialization (`materialize_model`, `MaterializationStats`) with staging, schema evolution, and pre-commit check rollback.
+- `engine/sql.py`: Pure `sqlglot` AST builders for dynamic DDL/DML (`ALTER TABLE ADD COLUMN`, `MERGE INTO`, `DELETE + INSERT`, and two-step `SCD2`), DuckDB relation/comment helpers, and `uniqueness_expr` Ibis duplicate-count expressions.
+- `engine/compiler.py`: Domain-agnostic, Dagster-free compiler & registry (`register_dlt_source`, `@model`, `doc`, `get_models`, `reset_registry`, `ModelDefinition`) running in a `UTC` in-memory DuckDB binder.
+- `engine/executor.py`: Transactional `UTC` DuckDB/DuckLake materialization (`materialize_model`, `MaterializationStats`) with staging, empty-delta short-circuiting, schema evolution, Ibis single-pass check/watermark aggregations, and pre-commit check rollback.
 - `models/sources.py`: Register upstream `dlt` sources with `register_dlt_source(source, db_schema="raw")` to expose unbound `ibis.Table` contracts (preserving `dlt` column `"description"` metadata).
-- `models/<layer>.py` (e.g., `models/marts.py`): Define models with `@model(db_schema=..., materialized=..., primary_key=..., unique=..., not_null=...)` returning an `ibis.Table`. Chain upstream models via `<model>.table`. `orchestration/definitions.py` loads model modules explicitly via `get_models(marts)`.
+- `models/<layer>.py` (e.g., `models/marts.py`): Define models with `@model(db_schema=..., materialized=..., primary_key=..., unique=..., not_null=...)` returning an `ibis.Table` (extracting reusable row-level Ibis helpers such as `extract_domain` and `classify_story` in the marts layer). Chain upstream models via `<model>.table`. `orchestration/definitions.py` loads model modules explicitly via `get_models(marts)`.
 
 ## Column documentation (main pattern)
 - Keep `@model(...)` focused on table/materialization config (`db_schema`, `materialized`, `primary_key`, `unique`, `not_null`).

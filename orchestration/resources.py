@@ -17,6 +17,7 @@ class DuckLakeResource(dg.ConfigurableResource):
         escaped_catalog = self.catalog_path.replace("'", "''")
         escaped_data = self.data_path.replace("'", "''")
         with duckdb.connect() as con:
+            con.execute("SET TimeZone = 'UTC'")
             con.execute("LOAD ducklake")
             con.execute(
                 f"ATTACH 'ducklake:{escaped_catalog}' AS orca "

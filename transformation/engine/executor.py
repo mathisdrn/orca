@@ -1,11 +1,12 @@
 import contextlib
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, cast
 
 import duckdb
 import ibis
+from ibis.expr import types as ir
 
 from transformation.engine.compiler import ModelDefinition
 from transformation.engine.sql import (
@@ -18,7 +19,7 @@ from transformation.engine.sql import (
     build_scd2_initial_sql,
     drop_conflicting_relation,
     stage_table_expr,
-    uniqueness_sql_expr,
+    uniqueness_expr,
 )
 
 
@@ -38,23 +39,24 @@ def _evaluate_checks(
     model_def: ModelDefinition,
     qualified_name: str,
 ) -> tuple[int, dict[str, int], dict[tuple[str, ...], int]]:
-    """Run single-pass row count, not_null, and unique/primary-key check aggregations."""
+    """Run single-pass row count, not_null, and unique/primary-key check aggregations via Ibis."""
+    t = model_def.table
     not_null_cols = list(model_def.not_null)
     unique_keys = list(model_def.unique_keys)
-    escaped_not_null = [col.replace('"', '""') for col in not_null_cols]
     active_only = model_def.materialized == "scd2"
 
-    select_exprs = [
-        "count(*)",
-        *[f'count(*) FILTER (WHERE "{col}" IS NULL)' for col in escaped_not_null],
-        *[
-            uniqueness_sql_expr(key_tuple, active_only=active_only)
-            for key_tuple in unique_keys
-        ],
-    ]
-    rows = con.execute(
-        f"SELECT {', '.join(select_exprs)} FROM {qualified_name}"
-    ).fetchall()
+    metrics: list[ir.Scalar] = [cast(ir.Scalar, t.count().name("__row_count"))]
+    for idx, col in enumerate(not_null_cols):
+        null_cnt = t[col].isnull().sum().fill_null(0).name(f"__null_{idx}")
+        metrics.append(cast(ir.Scalar, null_cnt))
+    for idx, key_tuple in enumerate(unique_keys):
+        dup_cnt = uniqueness_expr(t, key_tuple, active_only=active_only).name(
+            f"__dup_{idx}"
+        )
+        metrics.append(cast(ir.Scalar, dup_cnt))
+
+    check_sql = ibis.to_sql(t.aggregate(metrics), dialect="duckdb")
+    rows = con.execute(check_sql).fetchall()
     if not rows:
         raise RuntimeError(f"Check aggregation returned no rows for {qualified_name}.")
     counts = rows[0]
@@ -79,19 +81,37 @@ def _stage_incoming_batch(
     filtered_expr: ibis.Table,
     primary_key: tuple[str, ...],
     qualified_name: str,
-) -> None:
-    """Materialize filtered source rows into a temp table and verify incoming PK uniqueness."""
+) -> int:
+    """Materialize filtered source rows into a temp table, verify PK uniqueness, and return staged row count."""
     stage_sql = ibis.to_sql(filtered_expr, dialect="duckdb")
     con.execute(f'CREATE OR REPLACE TEMP TABLE "_orca_stage" AS {stage_sql}')
+    stage_tbl = ibis.table(
+        filtered_expr.schema(),
+        name="_orca_stage",
+        database="main",
+        catalog="temp",
+    )
+    metrics: list[ir.Scalar] = [
+        cast(ir.Scalar, stage_tbl.count().name("__staged_rows"))
+    ]
     if primary_key:
-        dup_sql = uniqueness_sql_expr(primary_key, active_only=False)
-        dup_count = con.execute(
-            f'SELECT {dup_sql} FROM "temp"."main"."_orca_stage"'
-        ).fetchall()[0][0]
-        if int(dup_count) > 0:
-            raise ValueError(
-                f"Incoming batch for {qualified_name} contains {int(dup_count)} duplicate primary_key rows."
+        metrics.append(
+            cast(
+                ir.Scalar,
+                uniqueness_expr(stage_tbl, primary_key, active_only=False).name(
+                    "__dup_pk"
+                ),
             )
+        )
+    stats_row = con.execute(
+        ibis.to_sql(stage_tbl.aggregate(metrics), dialect="duckdb")
+    ).fetchall()[0]
+    staged_rows = int(stats_row[0])
+    if primary_key and int(stats_row[1]) > 0:
+        raise ValueError(
+            f"Incoming batch for {qualified_name} contains {int(stats_row[1])} duplicate primary_key rows."
+        )
+    return staged_rows
 
 
 def _sync_missing_columns(
@@ -113,9 +133,11 @@ def _sync_missing_columns(
 
 
 def _coerce_window_bound(bound: Any, is_date_col: bool) -> Any:
-    """Coerce datetime partition bounds to date when incremental_key is a DATE column."""
+    """Coerce datetime partition bounds to UTC date when incremental_key is a DATE column."""
     if is_date_col and isinstance(bound, datetime):
-        return bound.date()
+        return (
+            bound.astimezone(UTC).date() if bound.tzinfo is not None else bound.date()
+        )
     return bound
 
 
@@ -136,9 +158,15 @@ def _resolve_incremental_window(
         lower_bound = _coerce_window_bound(window[0], is_date_col)
         upper_bound = _coerce_window_bound(window[1], is_date_col)
     elif inc_key and inc_key in existing_col_names:
-        escaped_key = inc_key.replace('"', '""')
+        wm_tbl = ibis.table(
+            {inc_key: model_def.ibis_schema[inc_key]},
+            name=model_def.name,
+            database=model_def.db_schema,
+        )
         max_wm = con.execute(
-            f'SELECT max("{escaped_key}") FROM {qualified_name}'
+            ibis.to_sql(
+                wm_tbl.aggregate(__max_wm=wm_tbl[inc_key].max()), dialect="duckdb"
+            )
         ).fetchall()[0][0]
         if max_wm is not None:
             lower_bound = max_wm - model_def.lookback if model_def.lookback else max_wm
@@ -174,6 +202,8 @@ def materialize_model(
     qualified_name = f'"{escaped_schema}"."{escaped_name}"'
 
     uses_stage = False
+    staged_rows: int | None = None
+    con.execute("SET TimeZone = 'UTC'")
     con.begin()
     try:
         tx_ts = con.execute("SELECT now()").fetchall()[0][0]
@@ -220,7 +250,7 @@ def materialize_model(
                 or model_def.incremental_strategy == "merge"
             )
             if uses_stage:
-                _stage_incoming_batch(
+                staged_rows = _stage_incoming_batch(
                     con, filtered_expr, model_def.primary_key, qualified_name
                 )
 
@@ -245,15 +275,18 @@ def materialize_model(
         elif model_def.materialized == "incremental":
             _sync_missing_columns(con, model_def, existing_col_names)
             if model_def.incremental_strategy == "merge":
-                merge_ast = build_merge_ast(
-                    model_def.db_schema,
-                    model_def.name,
-                    stage_table_expr(),
-                    model_def.user_columns,
-                    model_def.primary_key,
-                )
-                merge_rows = con.execute(merge_ast.sql("duckdb")).fetchall()
-                rows_affected = int(merge_rows[0][0]) if merge_rows else 0
+                if staged_rows == 0:
+                    rows_affected = 0
+                else:
+                    merge_ast = build_merge_ast(
+                        model_def.db_schema,
+                        model_def.name,
+                        stage_table_expr(),
+                        model_def.user_columns,
+                        model_def.primary_key,
+                    )
+                    merge_rows = con.execute(merge_ast.sql("duckdb")).fetchall()
+                    rows_affected = int(merge_rows[0][0]) if merge_rows else 0
             else:
                 assert model_def.incremental_key is not None
                 delete_ast, insert_ast = build_delete_insert_asts(
@@ -271,25 +304,30 @@ def materialize_model(
                 rows_affected = int(ins_rows[0][0]) if ins_rows else 0
         else:
             _sync_missing_columns(con, model_def, existing_col_names)
-            scd2_stmts = build_scd2_asts(
-                model_def.db_schema,
-                model_def.name,
-                stage_table_expr(),
-                model_def.user_columns,
-                model_def.primary_key,
-                model_def.tracked_columns,
-                scd2_mode=model_def.scd2_mode,
-                valid_from_col=model_def.valid_from_col,
-                tx_ts=tx_ts,
-            )
-            rows_affected = 0
-            for stmt_ast in scd2_stmts:
-                res_rows = con.execute(stmt_ast.sql("duckdb")).fetchall()
-                if res_rows:
-                    rows_affected += int(res_rows[0][0])
+            if model_def.scd2_mode == "changes" and staged_rows == 0:
+                rows_affected = 0
+            else:
+                scd2_stmts = build_scd2_asts(
+                    model_def.db_schema,
+                    model_def.name,
+                    stage_table_expr(),
+                    model_def.user_columns,
+                    model_def.primary_key,
+                    model_def.tracked_columns,
+                    scd2_mode=model_def.scd2_mode,
+                    valid_from_col=model_def.valid_from_col,
+                    tx_ts=tx_ts,
+                )
+                rows_affected = 0
+                for stmt_ast in scd2_stmts:
+                    res_rows = con.execute(stmt_ast.sql("duckdb")).fetchall()
+                    if res_rows:
+                        rows_affected += int(res_rows[0][0])
 
         apply_comments(
             con,
+            model_def.db_schema,
+            model_def.name,
             qualified_name,
             model_def.materialized,
             model_def.description,

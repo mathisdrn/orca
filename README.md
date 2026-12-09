@@ -108,7 +108,7 @@ Orca uses [Boring Semantic Layer (BSL)](https://github.com/boringdata/boring-sem
 
 ### Reporting
 
-Orca uses [Streamlit](https://streamlit.io/) to create interactive dashboards in Python, querying the BSL semantic models directly into [Polars](https://pola.rs/) DataFrames and native Streamlit charts.
+Orca uses [Streamlit](https://streamlit.io/) to create interactive dashboards in Python, querying the BSL semantic models directly into [Polars](https://pola.rs/) DataFrames for [Altair](https://altair-viz.github.io/) and native Streamlit charts.
 
 > [!TIP]
 > Explore the interactive dashboard at **https://orca-datawarehouse.dev/dashboard/**.

@@ -1,12 +1,13 @@
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import duckdb
 import ibis
-from ibis.backends.sql.compilers.duckdb import compiler as duckdb_compiler
+import sqlglot
 from ibis.backends.sql.datatypes import DuckDBType
 from ibis.expr import datatypes as dt
+from ibis.expr import types as ir
 from sqlglot import exp
 
 SCD2_VALID_FROM = "valid_from"
@@ -149,8 +150,11 @@ def build_delete_insert_asts(
             preds.append(key_tbl[incremental_key] >= lower_bound)
         if upper_bound is not None:
             preds.append(key_tbl[incremental_key] < upper_bound)
-        where_expr = duckdb_compiler.to_sqlglot(key_tbl.filter(*preds)).args["where"]
-        where_expr = where_expr.transform(
+        where_select = sqlglot.parse_one(
+            ibis.to_sql(key_tbl.filter(*preds), dialect="duckdb"),
+            read="duckdb",
+        )
+        where_expr = where_select.args["where"].transform(
             lambda node: (
                 exp.column(node.name, quoted=True)
                 if isinstance(node, exp.Column)
@@ -164,7 +168,10 @@ def build_delete_insert_asts(
             this=target,
             expressions=[exp.to_identifier(col, quoted=True) for col in cols],
         ),
-        expression=duckdb_compiler.to_sqlglot(filtered_expr.select(*cols)),
+        expression=sqlglot.parse_one(
+            ibis.to_sql(filtered_expr.select(*cols), dialect="duckdb"),
+            read="duckdb",
+        ),
     )
     return delete_ast, insert_ast
 
@@ -371,41 +378,58 @@ def drop_conflicting_relation(
 
 def apply_comments(
     con: duckdb.DuckDBPyConnection,
+    db_schema: str,
+    name: str,
     qualified_name: str,
     materialized: str,
     description: str,
     columns: Mapping[str, str],
 ) -> None:
-    """Persist view/table and column comments into the DuckDB/DuckLake catalog."""
-    kind_kw = "VIEW" if materialized == "view" else "TABLE"
+    """Persist view/table and column comments into the catalog only when changed."""
+    is_view = materialized == "view"
+    kind_kw = "VIEW" if is_view else "TABLE"
+    rel_fn = "duckdb_views()" if is_view else "duckdb_tables()"
+    name_col = "view_name" if is_view else "table_name"
+
     if description:
-        escaped_doc = description.replace("'", "''")
-        con.execute(f"COMMENT ON {kind_kw} {qualified_name} IS '{escaped_doc}'")
-    if materialized != "view" and columns:
-        for col_name, col_doc in columns.items():
-            escaped_col = col_name.replace('"', '""')
-            escaped_col_doc = col_doc.replace("'", "''")
+        cur_rel = con.execute(
+            f"SELECT comment FROM {rel_fn} WHERE database_name = current_database() AND schema_name = ? AND {name_col} = ?",
+            [db_schema, name],
+        ).fetchall()
+        cur_comment = cur_rel[0][0] if cur_rel else None
+        if cur_comment != description:
+            escaped_doc = description.replace("'", "''")
+            con.execute(f"COMMENT ON {kind_kw} {qualified_name} IS '{escaped_doc}'")
+
+    if not is_view and columns:
+        cur_cols = dict(
             con.execute(
-                f"COMMENT ON COLUMN {qualified_name}.\"{escaped_col}\" IS '{escaped_col_doc}'"
-            )
+                "SELECT column_name, comment FROM duckdb_columns() WHERE database_name = current_database() AND schema_name = ? AND table_name = ?",
+                [db_schema, name],
+            ).fetchall()
+        )
+        for col_name, col_doc in columns.items():
+            if cur_cols.get(col_name) != col_doc:
+                escaped_col = col_name.replace('"', '""')
+                escaped_col_doc = col_doc.replace("'", "''")
+                con.execute(
+                    f"COMMENT ON COLUMN {qualified_name}.\"{escaped_col}\" IS '{escaped_col_doc}'"
+                )
 
 
-def uniqueness_sql_expr(
-    key_tuple: tuple[str, ...], *, active_only: bool = False
-) -> str:
-    """Build a DuckDB duplicate-count SQL expression for a single or composite key."""
-    escaped = [col.replace('"', '""') for col in key_tuple]
-    active_filter = f'"{SCD2_IS_CURRENT}" = TRUE' if active_only else ""
-    if len(escaped) == 1:
-        col = escaped[0]
-        if active_only:
-            return f'count("{col}") FILTER (WHERE {active_filter}) - count(DISTINCT "{col}") FILTER (WHERE {active_filter})'
-        return f'count("{col}") - count(DISTINCT "{col}")'
+def uniqueness_expr(
+    table: ibis.Table,
+    key_tuple: tuple[str, ...],
+    *,
+    active_only: bool = False,
+) -> ir.Scalar:
+    """Build an Ibis duplicate-count scalar expression for a single or composite key."""
+    active = cast(ir.BooleanColumn, table[SCD2_IS_CURRENT]) if active_only else None
+    if len(key_tuple) == 1:
+        col = table[key_tuple[0]]
+        return cast(ir.Scalar, col.count(where=active) - col.nunique(where=active))
 
-    not_null_cond = " AND ".join(f'"{col}" IS NOT NULL' for col in escaped)
-    cond = f"{not_null_cond} AND {active_filter}" if active_only else not_null_cond
-    struct_args = ", ".join(f'"{col}" := "{col}"' for col in escaped)
-    return (
-        f"count(*) FILTER (WHERE {cond}) - "
-        f"count(DISTINCT struct_pack({struct_args})) FILTER (WHERE {cond})"
-    )
+    non_null = ibis.and_(*(table[k].notnull() for k in key_tuple))
+    cond = (non_null & active) if active is not None else non_null
+    packed = cast(ir.Column, ibis.struct({k: table[k] for k in key_tuple}))
+    return cast(ir.Scalar, table.count(where=cond) - packed.nunique(where=cond))

@@ -1,7 +1,10 @@
+import calendar
 import datetime as dt
 import sys
 from pathlib import Path
+from typing import Any, Literal
 
+import altair as alt
 import ibis
 import polars as pl
 import streamlit as st
@@ -23,36 +26,6 @@ st.set_page_config(
     initial_sidebar_state="auto",
 )
 
-WEEKDAY_ORDER = {
-    "Monday": 0,
-    "Tuesday": 1,
-    "Wednesday": 2,
-    "Thursday": 3,
-    "Friday": 4,
-    "Saturday": 5,
-    "Sunday": 6,
-}
-
-WEEKDAY_SHORT = {
-    "Monday": "Mon",
-    "Tuesday": "Tue",
-    "Wednesday": "Wed",
-    "Thursday": "Thu",
-    "Friday": "Fri",
-    "Saturday": "Sat",
-    "Sunday": "Sun",
-}
-
-STORY_TYPES = [
-    "All stories",
-    "Link",
-    "Show HN",
-    "Ask HN",
-    "Self-Post",
-    "Tell HN",
-    "Launch HN",
-]
-
 
 @st.cache_data(show_spinner=False, ttl=CACHE_TTL)
 def _execute_query(sql: str, conn_id: int, _expr: ibis.Table) -> pl.DataFrame:
@@ -71,148 +44,91 @@ def _run_polars(query: ibis.Table | SemanticTable) -> pl.DataFrame:
     )
 
 
-def _calendar_weekday_counts(start_date: dt.date, end_date: dt.date) -> dict[str, int]:
-    """Count exact calendar occurrences of each weekday inside [start_date, end_date]."""
-    total_days = (end_date - start_date).days + 1
-    full_weeks, rem = divmod(total_days, 7)
-    start_wd = start_date.weekday()
-    names = list(WEEKDAY_ORDER.keys())
-    return {
-        names[i]: full_weeks + (1 if (i - start_wd) % 7 < rem else 0) for i in range(7)
-    }
+def _num(label: str, fmt: str = "localized") -> Any:
+    """Build a compact Streamlit NumberColumn configuration."""
+    return st.column_config.NumberColumn(label, format=fmt)
 
 
-def _render_dual_axis_trend_chart(
+def _pct(label: str) -> Any:
+    """Build a compact percentage Streamlit NumberColumn configuration."""
+    return st.column_config.NumberColumn(label, format="%.1f%%")
+
+
+def _bar(label: str, series: pl.Series) -> Any:
+    """Build a Streamlit ProgressColumn scaled to the series maximum."""
+    return st.column_config.ProgressColumn(
+        label,
+        format="localized",
+        min_value=0,
+        max_value=max(1, max(series.drop_nulls().to_list(), default=1)),
+    )
+
+
+def _table(
     df: pl.DataFrame,
-    x_col: str,
-    stories_col: str,
-    comments_col: str,
-    stories_tooltip: str,
-    comments_tooltip: str,
-    show_points: bool = False,
+    column_config: dict[str, Any],
+    *,
+    height: int | Literal["auto"] = "auto",
 ) -> None:
-    """Render a full-width dual-axis Vega-Lite trend chart for stories and comments."""
-    tooltip = [
-        {
-            "field": x_col,
-            "type": "temporal",
-            "title": "Date",
-            "format": "%Y-%m-%d",
-        },
-        {
-            "field": stories_col,
-            "type": "quantitative",
-            "title": stories_tooltip,
-            "format": ",.0f",
-        },
-        {
-            "field": comments_col,
-            "type": "quantitative",
-            "title": comments_tooltip,
-            "format": ",.0f",
-        },
-    ]
-    spec = {
-        "resolve": {"scale": {"y": "independent"}},
-        "layer": [
-            {
-                "mark": {"type": "line", "strokeWidth": 2.5, "point": show_points},
-                "encoding": {
-                    "x": {
-                        "field": x_col,
-                        "type": "temporal",
-                        "axis": {"title": None, "labelFlush": True},
-                    },
-                    "y": {
-                        "field": stories_col,
-                        "type": "quantitative",
-                        "axis": {
-                            "title": "Stories",
-                            "titleColor": "#18181B",
-                            "labelColor": "#18181B",
-                            "orient": "left",
-                            "grid": True,
-                        },
-                    },
-                    "color": {
-                        "datum": "Stories",
-                        "scale": {
-                            "domain": ["Stories", "Comments"],
-                            "range": ["#18181B", "#D95D1E"],
-                        },
-                        "legend": {
-                            "orient": "top",
-                            "direction": "horizontal",
-                            "title": None,
-                        },
-                    },
-                    "tooltip": tooltip,
-                },
-            },
-            {
-                "mark": {"type": "line", "strokeWidth": 2.5, "point": show_points},
-                "encoding": {
-                    "x": {"field": x_col, "type": "temporal"},
-                    "y": {
-                        "field": comments_col,
-                        "type": "quantitative",
-                        "axis": {
-                            "title": "Comments",
-                            "titleColor": "#D95D1E",
-                            "labelColor": "#D95D1E",
-                            "orient": "right",
-                            "grid": False,
-                        },
-                    },
-                    "color": {"datum": "Comments"},
-                    "tooltip": tooltip,
-                },
-            },
+    """Render a full-width index-free Streamlit dataframe."""
+    st.dataframe(
+        df,
+        column_config=column_config,
+        hide_index=True,
+        height=height,
+        width="stretch",
+    )
+
+
+def _render_dual_axis_trend_chart(df: pl.DataFrame, grain: str) -> None:
+    """Render a dual-axis Altair line chart for story and comment volume."""
+    scale = alt.Scale(domain=["Stories", "Comments"], range=["#18181B", "#D95D1E"])
+    show_pts = grain == "week" or len(df) < 7
+    base: Any = alt.Chart(df).encode(
+        x=alt.X(f"{grain}:T", title=None),
+        tooltip=[
+            alt.Tooltip(f"{grain}:T", title="Date", format="%Y-%m-%d"),
+            alt.Tooltip("story_count:Q", title="Stories", format=",.0f"),
+            alt.Tooltip("total_comments:Q", title="Comments", format=",.0f"),
         ],
-    }
-    st.vega_lite_chart(df, spec, width="stretch", height=300)
-
-
-def _render_weekday_bar_chart(
-    df: pl.DataFrame,
-    y_col: str,
-    tooltip_label: str,
-    color: str,
-    height: int = 240,
-    fmt: str = ",.0f",
-) -> None:
-    """Render a weekday bar chart with upright Mon-Sun x-axis labels."""
-    spec = {
-        "mark": {
-            "type": "bar",
-            "color": color,
-            "cornerRadiusTopLeft": 2,
-            "cornerRadiusTopRight": 2,
-        },
-        "encoding": {
-            "x": {
-                "field": "day_short",
-                "type": "nominal",
-                "sort": list(WEEKDAY_SHORT.values()),
-                "axis": {"title": None, "labelAngle": 0},
-            },
-            "y": {
-                "field": y_col,
-                "type": "quantitative",
-                "axis": {"title": None},
-            },
-            "tooltip": [
-                {"field": "day_of_week", "type": "nominal", "title": "Day"},
-                {
-                    "field": y_col,
-                    "type": "quantitative",
-                    "title": tooltip_label,
-                    "format": fmt,
-                },
-            ],
-        },
-    }
-    st.vega_lite_chart(df, spec, width="stretch", height=height)
+    )
+    stories_line = (
+        base
+        .transform_calculate(s="'Stories'")
+        .mark_line(strokeWidth=2.5, point=show_pts)
+        .encode(
+            y=alt.Y(
+                "story_count:Q",
+                axis=alt.Axis(
+                    title="Stories", titleColor="#18181B", labelColor="#18181B"
+                ),
+            ),
+            color=alt.Color(
+                "s:N", scale=scale, legend=alt.Legend(orient="top", title=None)
+            ),
+        )
+    )
+    comments_line = (
+        base
+        .transform_calculate(s="'Comments'")
+        .mark_line(strokeWidth=2.5, point=show_pts)
+        .encode(
+            y=alt.Y(
+                "total_comments:Q",
+                axis=alt.Axis(
+                    title="Comments",
+                    titleColor="#D95D1E",
+                    labelColor="#D95D1E",
+                    orient="right",
+                    grid=False,
+                ),
+            ),
+            color=alt.Color("s:N", scale=scale),
+        )
+    )
+    layered: Any = alt.layer(stories_line, comments_line)
+    chart = layered.resolve_scale(y="independent").properties(height=300)
+    st.altair_chart(chart, width="stretch")
 
 
 # -----------------------------------------------------------------------------
@@ -228,6 +144,13 @@ if min_datetime is None or max_datetime is None:
     st.info("No stories available in the warehouse yet.")
     st.stop()
 
+story_types_list = _run_polars(
+    model.stories
+    .group_by("story_type")
+    .aggregate("story_count")
+    .order_by(_.story_count.desc())
+)["story_type"].to_list()
+
 top_authors_list = _run_polars(
     model.stories
     .filter(_.author.notnull())
@@ -240,7 +163,7 @@ top_authors_list = _run_polars(
 min_date, max_date = min_datetime.date(), max_datetime.date()
 
 st.sidebar.title("🔍 Story filters")
-story_type = st.sidebar.selectbox("Story type", STORY_TYPES)
+story_type = st.sidebar.selectbox("Story type", ["All stories", *story_types_list])
 if min_date == max_date:
     date_range = (min_date, max_date)
     st.sidebar.caption(f"Date range: {min_date}")
@@ -280,14 +203,16 @@ st.sidebar.caption(
 
 start_date, end_date = date_range
 
-filtered_stories = model.stories.filter(_.day.between(start_date, end_date))
+filtered_stories = model.stories.filter(
+    model.in_utc_date_range(_.created_at, start_date, end_date)
+)
 if story_type != "All stories":
     filtered_stories = filtered_stories.filter(_.story_type == story_type)
 if author != "All":
     filtered_stories = filtered_stories.filter(_.author == author)
 
 filtered_comments = model.comments.filter(
-    _["comments.day"].between(start_date, end_date)
+    model.in_utc_date_range(_["comments.created_at"], start_date, end_date)
 )
 if story_type != "All stories":
     filtered_comments = filtered_comments.filter(_["stories.story_type"] == story_type)
@@ -305,9 +230,7 @@ kpi = _run_polars(
         "total_score",
         "avg_score",
         "median_score",
-        "max_score",
         "total_comments",
-        "avg_comments",
         "comments_per_point",
         "discussion_rate",
         "traction_rate",
@@ -320,14 +243,6 @@ if story_count == 0:
     st.stop()
 
 window_days = (end_date - start_date).days + 1
-unique_authors = kpi["unique_author_count"] or 0
-total_score = kpi["total_score"] or 0
-avg_score = kpi["avg_score"] or 0.0
-total_comments = kpi["total_comments"] or 0
-comments_per_point = kpi["comments_per_point"] or 0.0
-median_score = kpi["median_score"] or 0.0
-discussion_rate_pct = (kpi["discussion_rate"] or 0.0) * 100
-traction_rate_pct = (kpi["traction_rate"] or 0.0) * 100
 
 st.title("HackerNews dashboard")
 st.caption(
@@ -335,162 +250,63 @@ st.caption(
     f"(**{start_date}** to **{end_date}**) — powered by **Boring Semantic Layer**, **Ibis**, and **DuckLake**."
 )
 
-row1_c1, row1_c2, row1_c3, row1_c4 = st.columns(4)
-row1_c1.metric("Stories", f"{story_count:,}")
-row1_c2.metric("Unique submitters", f"{unique_authors:,}")
-row1_c3.metric("Total score", f"{total_score:,}")
-row1_c4.metric(
+r1c1, r1c2, r1c3, r1c4 = st.columns(4)
+r1c1.metric("Stories", f"{story_count:,}")
+r1c2.metric("Unique submitters", f"{kpi['unique_author_count']:,}")
+r1c3.metric("Total score", f"{kpi['total_score']:,}")
+r1c4.metric(
     "Story comments",
-    f"{total_comments:,}",
+    f"{kpi['total_comments']:,}",
     help="Sum of comment counts reported on stories created in this window.",
 )
 
-row2_c1, row2_c2, row2_c3, row2_c4 = st.columns(4)
-row2_c1.metric(
+r2c1, r2c2, r2c3, r2c4 = st.columns(4)
+r2c1.metric(
     "Avg score / story",
-    f"{avg_score:.1f}",
-    help=f"Mean points per story (median {median_score:.0f} — HackerNews scores are heavily right-skewed).",
+    f"{kpi['avg_score']:.1f}",
+    help=f"Mean points per story (median {kpi['median_score']:.0f} — HackerNews scores are heavily right-skewed).",
 )
-row2_c2.metric(
+r2c2.metric(
     "Discussion rate",
-    f"{discussion_rate_pct:.1f}%",
+    f"{kpi['discussion_rate']:.1f}%",
     help="Share of submitted stories that received at least one comment.",
 )
-row2_c3.metric(
+r2c3.metric(
     "Traction rate (≥10 pts)",
-    f"{traction_rate_pct:.1f}%",
+    f"{kpi['traction_rate']:.1f}%",
     help="Share of submitted stories reaching at least 10 points.",
 )
-row2_c4.metric(
+r2c4.metric(
     "Comments / point",
-    f"{comments_per_point:.2f}",
+    f"{kpi['comments_per_point']:.2f}",
     help="Total story comments divided by total score — a proxy for debate intensity.",
 )
 
-if time_grain == "Daily":
-    daily_df = _run_polars(
-        filtered_stories
-        .group_by("day")
-        .aggregate("story_count", "total_comments")
-        .order_by("day")
-        .to_untagged()
-        .mutate(day=_.day.cast("date"))
-    )
-    calendar_df = pl.DataFrame({
-        "day": pl.date_range(start_date, end_date, interval="1d", eager=True)
-    })
-    trends_df = (
-        calendar_df
-        .join(daily_df, on="day", how="left")
-        .with_columns(
-            pl.col("story_count").fill_null(0),
-            pl.col("total_comments").fill_null(0),
-        )
-        .with_columns(
-            pl
-            .col("story_count")
-            .rolling_mean(window_size=7, min_samples=1)
-            .alias("stories_7d_avg"),
-            pl
-            .col("total_comments")
-            .rolling_mean(window_size=7, min_samples=1)
-            .alias("comments_7d_avg"),
-        )
-    )
-    st.markdown("**Stories and comments trend (7-day average)**")
-    _render_dual_axis_trend_chart(
-        trends_df,
-        "day",
-        "stories_7d_avg",
-        "comments_7d_avg",
-        "Stories (7d avg)",
-        "Comments (7d avg)",
-        show_points=len(trends_df) < 7,
-    )
+grain = "day" if time_grain == "Daily" else "week"
+queried_trends = _run_polars(
+    filtered_stories
+    .group_by(grain)
+    .aggregate("story_count", "total_comments")
+    .order_by(grain)
+)
+if grain == "day":
+    spine_dates = pl.date_range(start_date, end_date, interval="1d", eager=True)
 else:
-    trends_df = _run_polars(
-        filtered_stories
-        .group_by("week")
-        .aggregate("story_count", "total_comments")
-        .order_by("week")
-    )
-    st.markdown("**Weekly stories and comments trend**")
-    _render_dual_axis_trend_chart(
-        trends_df,
-        "week",
-        "story_count",
-        "total_comments",
-        "Weekly stories",
-        "Weekly comments",
-        show_points=True,
-    )
-    if len(trends_df) > 1:
-        st.caption(
-            "Note: the first and last weekly buckets may be partial if the selected date range starts or ends mid-week."
-        )
-
-queried_dow = _run_polars(
-    filtered_stories.group_by("day_of_week").aggregate(
-        "story_count", "total_score", "avg_score", "avg_comments"
-    )
+    start_mon = start_date - dt.timedelta(days=start_date.weekday())
+    end_mon = end_date - dt.timedelta(days=end_date.weekday())
+    spine_dates = pl.date_range(start_mon, end_mon, interval="1w", eager=True)
+trends_df = (
+    pl
+    .DataFrame({grain: spine_dates})
+    .join(queried_trends, on=grain, how="left")
+    .fill_null(0)
 )
-cal_counts = _calendar_weekday_counts(start_date, end_date)
-dow_scaffold = pl.DataFrame({
-    "day_of_week": list(WEEKDAY_ORDER.keys()),
-    "day_short": [WEEKDAY_SHORT[d] for d in WEEKDAY_ORDER],
-    "_cal_days": [cal_counts[d] for d in WEEKDAY_ORDER],
-})
-dow_df = (
-    dow_scaffold
-    .join(queried_dow, on="day_of_week", how="left")
-    .with_columns(
-        pl.col("story_count").fill_null(0),
-        pl.col("total_score").fill_null(0),
-        pl.col("avg_score").fill_null(0.0),
-        pl.col("avg_comments").fill_null(0.0),
+st.markdown(f"**{time_grain} stories and comments trend**")
+_render_dual_axis_trend_chart(trends_df, grain)
+if grain == "week" and len(trends_df) > 1:
+    st.caption(
+        "Note: the first and last weekly buckets may be partial if the selected date range starts or ends mid-week."
     )
-    .with_columns(
-        pl
-        .when(pl.col("_cal_days") > 0)
-        .then(pl.col("story_count") / pl.col("_cal_days"))
-        .otherwise(0.0)
-        .alias("avg_daily_stories"),
-        pl
-        .when(pl.col("_cal_days") > 0)
-        .then(pl.col("total_score") / pl.col("_cal_days"))
-        .otherwise(0.0)
-        .alias("avg_daily_score"),
-    )
-    .drop("_cal_days")
-)
-
-if not dow_df.is_empty():
-    max_daily_stories = max(dow_df["avg_daily_stories"].to_list(), default=0.0)
-    max_daily_score = max(dow_df["avg_daily_score"].to_list(), default=0.0)
-    stories_fmt = ",.1f" if max_daily_stories < 10 else ",.0f"
-    score_fmt = ",.1f" if max_daily_score < 10 else ",.0f"
-
-    dow_vol_col, dow_pts_col = st.columns(2)
-    with dow_vol_col:
-        st.markdown("**Average stories per day of week**")
-        _render_weekday_bar_chart(
-            dow_df,
-            "avg_daily_stories",
-            "Avg stories / day",
-            "#18181B",
-            height=240,
-            fmt=stories_fmt,
-        )
-    with dow_pts_col:
-        st.markdown("**Average points per day of week**")
-        _render_weekday_bar_chart(
-            dow_df,
-            "avg_daily_score",
-            "Avg points / day",
-            "#D95D1E",
-            height=240,
-            fmt=score_fmt,
-        )
 
 # -----------------------------------------------------------------------------
 # What gets submitted vs. what resonates
@@ -512,16 +328,6 @@ story_types_df = _run_polars(
         "comments_per_point",
     )
     .order_by(_.story_count.desc())
-    .to_untagged()
-    .mutate(
-        story_share_pct=_.story_share.fill_null(0.0) * 100,
-        discussion_rate_pct=_.discussion_rate.fill_null(0.0) * 100,
-        traction_rate_pct=_.traction_rate.fill_null(0.0) * 100,
-        avg_score=_.avg_score.fill_null(0.0),
-        median_score=_.median_score.fill_null(0.0),
-        avg_comments=_.avg_comments.fill_null(0.0),
-        comments_per_point=_.comments_per_point.fill_null(0.0),
-    )
 )
 domains_df = _run_polars(
     filtered_stories
@@ -530,128 +336,37 @@ domains_df = _run_polars(
     .aggregate("story_count", "avg_score", "comments_per_point")
     .order_by(_.story_count.desc())
     .limit(limit_n)
-    .to_untagged()
-    .mutate(
-        avg_score=_.avg_score.fill_null(0.0),
-        comments_per_point=_.comments_per_point.fill_null(0.0),
-    )
 )
-
-domain_callout = (
-    f" Among external links, **`{domains_df['domain'][0]}`** leads submissions "
-    f"with **{domains_df['story_count'][0]:,}** stories (avg **{domains_df['avg_score'][0]:.1f}** pts)."
-    if not domains_df.is_empty()
-    else ""
-)
-
-if len(story_types_df) > 1:
-    vol_leader = story_types_df.sort("story_count", descending=True).row(0, named=True)
-    score_leader = story_types_df.sort("avg_score", descending=True).row(0, named=True)
-    debate_leader = story_types_df.sort("comments_per_point", descending=True).row(
-        0, named=True
-    )
-    st.markdown(
-        f"**{vol_leader['story_type']}** drives **{vol_leader['story_share_pct']:.1f}%** of volume, "
-        f"while **{score_leader['story_type']}** earns the highest average score (**{score_leader['avg_score']:.1f}** pts, "
-        f"median **{score_leader['median_score']:.0f}**) and **{debate_leader['story_type']}** sparks the most debate "
-        f"(**{debate_leader['comments_per_point']:.2f}** comments/pt).{domain_callout}"
-    )
-else:
-    only_type = story_types_df.row(0, named=True)
-    st.markdown(
-        f"**{only_type['story_type']}** stories average **{only_type['avg_score']:.1f}** points "
-        f"(median **{only_type['median_score']:.0f}**) and **{only_type['avg_comments']:.1f}** comments "
-        f"(**{only_type['comments_per_point']:.2f}** comments/pt).{domain_callout}"
-    )
 
 st.markdown("**Engagement by story format**")
-st.dataframe(
-    story_types_df.select(
-        "story_type",
-        "story_count",
-        "story_share_pct",
-        "avg_score",
-        "median_score",
-        "discussion_rate_pct",
-        "traction_rate_pct",
-        "avg_comments",
-        "comments_per_point",
-    ),
-    column_config={
+_table(
+    story_types_df,
+    {
         "story_type": "Format",
-        "story_count": st.column_config.NumberColumn("Stories", format="localized"),
-        "story_share_pct": st.column_config.NumberColumn("Share", format="%.1f%%"),
-        "avg_score": st.column_config.NumberColumn("Avg score", format="%.1f"),
-        "median_score": st.column_config.NumberColumn("Median score", format="%.0f"),
-        "discussion_rate_pct": st.column_config.NumberColumn(
-            "Discussion rate", format="%.1f%%"
-        ),
-        "traction_rate_pct": st.column_config.NumberColumn(
-            "Traction ≥10 pts", format="%.1f%%"
-        ),
-        "avg_comments": st.column_config.NumberColumn("Avg comments", format="%.1f"),
-        "comments_per_point": st.column_config.NumberColumn(
-            "Comments / pt", format="%.2f"
-        ),
+        "story_count": _num("Stories"),
+        "story_share": _pct("Share"),
+        "avg_score": _num("Avg score", "%.1f"),
+        "median_score": _num("Median score", "%.0f"),
+        "discussion_rate": _pct("Discussion rate"),
+        "traction_rate": _pct("Traction ≥10 pts"),
+        "avg_comments": _num("Avg comments", "%.1f"),
+        "comments_per_point": _num("Comments / pt", "%.2f"),
     },
-    hide_index=True,
-    width="stretch",
 )
 
-if len(story_types_df) > 1:
-    fmt_col, dom_col = st.columns(2)
-    with fmt_col:
-        st.markdown("**Average comments per point by format**")
-        st.bar_chart(
-            story_types_df,
-            x="story_type",
-            y="comments_per_point",
-            x_label="",
-            y_label="Comments / point",
-            horizontal=True,
-            sort="-comments_per_point",
-            color="#D95D1E",
-            height=280,
-        )
+st.markdown(f"**Top {limit_n} linked domains**")
+if domains_df.is_empty():
+    st.info("No external link domains match the current filters.")
 else:
-    dom_col = st.container()
-
-with dom_col:
-    st.markdown(f"**Top {limit_n} linked domains**")
-    if domains_df.is_empty():
-        st.info("No external link domains match the current filters.")
-    else:
-        tab_dom_chart, tab_dom_table = st.tabs(["Volume chart", "Domain metrics"])
-        with tab_dom_chart:
-            st.bar_chart(
-                domains_df,
-                x="domain",
-                y="story_count",
-                x_label="",
-                y_label="Stories",
-                horizontal=True,
-                sort="-story_count",
-                color="#18181B",
-                height=280,
-            )
-        with tab_dom_table:
-            st.dataframe(
-                domains_df,
-                column_config={
-                    "domain": "Domain",
-                    "story_count": st.column_config.NumberColumn(
-                        "Stories", format="localized"
-                    ),
-                    "avg_score": st.column_config.NumberColumn(
-                        "Avg score", format="%.1f"
-                    ),
-                    "comments_per_point": st.column_config.NumberColumn(
-                        "Comments / pt", format="%.2f"
-                    ),
-                },
-                hide_index=True,
-                width="stretch",
-            )
+    _table(
+        domains_df,
+        {
+            "domain": "Domain",
+            "story_count": _bar("Stories", domains_df["story_count"]),
+            "avg_score": _num("Avg score", "%.1f"),
+            "comments_per_point": _num("Comments / pt", "%.2f"),
+        },
+    )
 
 # -----------------------------------------------------------------------------
 # When HackerNews reads and votes (UTC)
@@ -662,97 +377,110 @@ st.header("When HackerNews reads and votes (UTC)")
 queried_hourly = _run_polars(
     filtered_stories
     .group_by("hour_of_day")
-    .aggregate("story_count", "avg_score", "avg_comments")
+    .aggregate("story_count", "avg_score")
     .order_by("hour_of_day")
-    .to_untagged()
-    .mutate(hour_of_day=_.hour_of_day.cast("int64"))
 )
 hourly_df = (
     pl
-    .DataFrame({"hour_of_day": list(range(24))})
+    .DataFrame({
+        "hour_of_day": pl.Series(range(24), dtype=queried_hourly.schema["hour_of_day"])
+    })
     .join(queried_hourly, on="hour_of_day", how="left")
+    .fill_null(0)
     .with_columns(
-        pl.col("story_count").fill_null(0),
-        pl.col("avg_score").fill_null(0.0),
-        pl.col("avg_comments").fill_null(0.0),
-        pl.col("hour_of_day").cast(pl.String).str.zfill(2).alias("hour_label"),
+        pl.col("hour_of_day").cast(pl.String).str.zfill(2).alias("hour_label")
     )
-    .sort("hour_of_day")
 )
 
-active_hours = hourly_df.filter(pl.col("story_count") > 0)
-active_dows = dow_df.filter(pl.col("story_count") > 0)
+queried_dow = _run_polars(
+    filtered_stories.group_by("day_of_week_index").aggregate(
+        "story_count", "avg_score", "avg_comments"
+    )
+)
+full_weeks, rem_days = divmod(window_days, 7)
+cal_days = [
+    full_weeks + (1 if (i - start_date.weekday()) % 7 < rem_days else 0)
+    for i in range(7)
+]
+dow_df = (
+    pl
+    .DataFrame({
+        "day_of_week_index": pl.Series(
+            range(7), dtype=queried_dow.schema["day_of_week_index"]
+        ),
+        "day_of_week": list(calendar.day_name),
+        "day_short": list(calendar.day_abbr),
+        "_cal_days": cal_days,
+    })
+    .join(queried_dow, on="day_of_week_index", how="left")
+    .fill_null(0)
+    .with_columns(
+        pl
+        .when(pl.col("_cal_days") > 0)
+        .then(pl.col("story_count") / pl.col("_cal_days"))
+        .otherwise(0.0)
+        .alias("avg_daily_stories")
+    )
+)
 
-if active_hours.is_empty() or active_dows.is_empty():
-    st.info("No seasonality data matches the current filters.")
-else:
-    busiest_hour = active_hours.sort("story_count", descending=True).row(0, named=True)
-    best_score_hour = active_hours.sort("avg_score", descending=True).row(0, named=True)
-    best_dow = active_dows.sort("avg_score", descending=True).row(0, named=True)
-
-    st.markdown(
-        f"Submission volume peaks at **{busiest_hour['hour_of_day']:02d}:00 UTC** "
-        f"(**{busiest_hour['story_count']:,}** stories), while stories posted around "
-        f"**{best_score_hour['hour_of_day']:02d}:00 UTC** achieve the highest average score "
-        f"(**{best_score_hour['avg_score']:.1f}** pts). Across the week, **{best_dow['day_of_week']}** "
-        f"posts average the highest score (**{best_dow['avg_score']:.1f}** pts)."
+hr_vol_col, hr_score_col = st.columns(2)
+with hr_vol_col:
+    st.markdown("**Hourly submission volume (UTC)**")
+    st.bar_chart(
+        hourly_df,
+        x="hour_label",
+        y="story_count",
+        x_label="UTC hour",
+        y_label="",
+        sort=False,
+        color="#18181B",
+        height=240,
+    )
+with hr_score_col:
+    st.markdown("**Hourly average score (UTC)**")
+    st.bar_chart(
+        hourly_df,
+        x="hour_label",
+        y="avg_score",
+        x_label="UTC hour",
+        y_label="",
+        sort=False,
+        color="#D95D1E",
+        height=240,
     )
 
-    hr_vol_col, hr_score_col = st.columns(2)
-    with hr_vol_col:
-        st.markdown("**Hourly submission volume (UTC)**")
-        st.bar_chart(
-            hourly_df,
-            x="hour_label",
-            y="story_count",
-            x_label="UTC hour",
-            y_label="",
-            sort=False,
-            color="#18181B",
-            height=240,
-        )
-    with hr_score_col:
-        st.markdown("**Hourly average score (UTC)**")
-        st.bar_chart(
-            hourly_df,
-            x="hour_label",
-            y="avg_score",
-            x_label="UTC hour",
-            y_label="",
-            sort=False,
-            color="#D95D1E",
-            height=240,
-        )
-
-    dow_chart_col, dow_table_col = st.columns(2)
-    with dow_chart_col:
-        st.markdown("**Average score by day of week**")
-        _render_weekday_bar_chart(
-            dow_df,
+dow_chart_col, dow_table_col = st.columns(2)
+with dow_chart_col:
+    st.markdown("**Average stories per day of week**")
+    st.bar_chart(
+        dow_df,
+        x="day_short",
+        y="avg_daily_stories",
+        x_label="",
+        y_label="",
+        sort=False,
+        color="#18181B",
+        height=260,
+    )
+with dow_table_col:
+    st.markdown("**Weekday performance summary**")
+    _table(
+        dow_df.select(
+            "day_of_week",
+            "story_count",
+            "avg_daily_stories",
             "avg_score",
-            "Avg score",
-            "#D95D1E",
-            height=260,
-            fmt=",.1f",
-        )
-    with dow_table_col:
-        st.markdown("**Weekday performance summary**")
-        st.dataframe(
-            dow_df.select("day_of_week", "story_count", "avg_score", "avg_comments"),
-            column_config={
-                "day_of_week": "Day",
-                "story_count": st.column_config.NumberColumn(
-                    "Stories", format="localized"
-                ),
-                "avg_score": st.column_config.NumberColumn("Avg score", format="%.1f"),
-                "avg_comments": st.column_config.NumberColumn(
-                    "Avg comments", format="%.1f"
-                ),
-            },
-            hide_index=True,
-            height=280,
-            width="stretch",
-        )
+            "avg_comments",
+        ),
+        {
+            "day_of_week": "Day",
+            "story_count": _num("Stories"),
+            "avg_daily_stories": _num("Avg / day", "%.1f"),
+            "avg_score": _num("Avg score", "%.1f"),
+            "avg_comments": _num("Avg comments", "%.1f"),
+        },
+        height=260,
+    )
 
 # -----------------------------------------------------------------------------
 # Inside the discussion threads
@@ -764,7 +492,6 @@ c_kpi = _run_polars(
     filtered_comments.aggregate(
         "comments.comment_count",
         "comments.unique_author_count",
-        "comments.top_level_comment_count",
         "comments.nested_rate",
         "comments.avg_comment_length",
         "comments.median_comment_length",
@@ -775,11 +502,6 @@ total_c = c_kpi["comments.comment_count"] or 0
 if total_c == 0:
     st.info("No comments match the current filters.")
 else:
-    unique_commenters = c_kpi["comments.unique_author_count"] or 0
-    nested_share_pct = (c_kpi["comments.nested_rate"] or 0.0) * 100
-    avg_c_len = c_kpi["comments.avg_comment_length"] or 0.0
-    median_c_len = c_kpi["comments.median_comment_length"] or 0.0
-
     ck1, ck2, ck3, ck4 = st.columns(4)
     ck1.metric(
         "Ingested comments",
@@ -790,19 +512,16 @@ else:
             "after story snapshots)."
         ),
     )
-    ck2.metric(
-        "Unique commenters",
-        f"{unique_commenters:,}",
-    )
+    ck2.metric("Unique commenters", f"{c_kpi['comments.unique_author_count']:,}")
     ck3.metric(
         "Nested reply share",
-        f"{nested_share_pct:.1f}%",
+        f"{c_kpi['comments.nested_rate']:.1f}%",
         help="Share of comments that reply to another comment rather than directly to the story.",
     )
     ck4.metric(
         "Avg comment length",
-        f"{avg_c_len:.0f} chars",
-        help=f"Raw character length of ingested comment text, including HTML markup (median {median_c_len:.0f} chars).",
+        f"{c_kpi['comments.avg_comment_length']:.0f} chars",
+        help=f"Raw character length of ingested comment text, including HTML markup (median {c_kpi['comments.median_comment_length']:.0f} chars).",
     )
 
     c_by_type_df = _run_polars(
@@ -818,121 +537,35 @@ else:
             "comments.median_comment_length",
         )
         .order_by(_["comments.comment_count"].desc())
-        .to_untagged()
-        .select(
-            story_type=_["stories.story_type"],
-            comment_count=_["comments.comment_count"],
-            top_level_comment_count=_["comments.top_level_comment_count"],
-            avg_comment_length=_["comments.avg_comment_length"].fill_null(0.0),
-            median_comment_length=_["comments.median_comment_length"].fill_null(0.0),
-            comment_share_pct=_["comments.comment_share"].fill_null(0.0) * 100,
-            nested_share_pct=_["comments.nested_rate"].fill_null(0.0) * 100,
-        )
     )
 
     matched_c = (
-        int(c_by_type_df["comment_count"].sum()) if not c_by_type_df.is_empty() else 0
+        int(c_by_type_df["comments.comment_count"].sum())
+        if not c_by_type_df.is_empty()
+        else 0
     )
     unmatched_c = total_c - matched_c
-
-    if not c_by_type_df.is_empty():
-        if len(c_by_type_df) > 1:
-            longest_c_type = c_by_type_df.sort(
-                "avg_comment_length", descending=True
-            ).row(0, named=True)
-            deepest_c_type = c_by_type_df.sort("nested_share_pct", descending=True).row(
-                0, named=True
-            )
-            st.markdown(
-                f"**{nested_share_pct:.1f}%** of the **{total_c:,}** ingested comments are nested replies inside threads, "
-                f"averaging **{avg_c_len:.0f}** characters (median **{median_c_len:.0f}**). "
-                f"**{longest_c_type['story_type']}** threads draw the longest responses "
-                f"(avg **{longest_c_type['avg_comment_length'] or 0.0:.0f}** chars), while **{deepest_c_type['story_type']}** "
-                f"discussions go deepest (**{deepest_c_type['nested_share_pct'] or 0.0:.1f}%** nested replies)."
-            )
-        else:
-            only_c_type = c_by_type_df.row(0, named=True)
-            st.markdown(
-                f"**{nested_share_pct:.1f}%** of the **{total_c:,}** ingested comments on "
-                f"**{only_c_type['story_type']}** stories are nested replies inside threads, "
-                f"averaging **{avg_c_len:.0f}** characters (median **{median_c_len:.0f}**)."
-            )
-
     if unmatched_c > 0:
-        if matched_c == 0:
-            st.caption(
-                f"All {unmatched_c:,} comments in this window belong to pre-window stories or polls."
-            )
-        else:
-            st.caption(
-                f"Format breakdown covers {matched_c:,} comments linked to stories in this dataset "
-                f"({unmatched_c:,} additional comments belong to pre-window stories or polls)."
-            )
+        st.caption(
+            f"All {unmatched_c:,} comments in this window belong to pre-window stories or polls."
+            if matched_c == 0
+            else f"Format breakdown covers {matched_c:,} comments linked to stories in this dataset "
+            f"({unmatched_c:,} additional comments belong to pre-window stories or polls)."
+        )
 
     if not c_by_type_df.is_empty():
-        if len(c_by_type_df) > 1:
-            c_col1, c_col2 = st.columns(2)
-            with c_col1:
-                st.markdown("**Average comment length by story format**")
-                st.bar_chart(
-                    c_by_type_df,
-                    x="story_type",
-                    y="avg_comment_length",
-                    x_label="",
-                    y_label="Average characters",
-                    horizontal=True,
-                    sort="-avg_comment_length",
-                    color="#18181B",
-                    height=260,
-                )
-            with c_col2:
-                st.markdown("**Nested reply share by story format**")
-                st.bar_chart(
-                    c_by_type_df,
-                    x="story_type",
-                    y="nested_share_pct",
-                    x_label="",
-                    y_label="Nested replies (%)",
-                    horizontal=True,
-                    sort="-nested_share_pct",
-                    color="#D95D1E",
-                    height=260,
-                )
-
         st.markdown("**Comment breakdown by story format**")
-        st.dataframe(
-            c_by_type_df.select(
-                "story_type",
-                "comment_count",
-                "comment_share_pct",
-                "top_level_comment_count",
-                "nested_share_pct",
-                "avg_comment_length",
-                "median_comment_length",
-            ),
-            column_config={
-                "story_type": "Format",
-                "comment_count": st.column_config.NumberColumn(
-                    "Comments", format="localized"
-                ),
-                "comment_share_pct": st.column_config.NumberColumn(
-                    "Share", format="%.1f%%"
-                ),
-                "top_level_comment_count": st.column_config.NumberColumn(
-                    "Top-level", format="localized"
-                ),
-                "nested_share_pct": st.column_config.NumberColumn(
-                    "Nested share", format="%.1f%%"
-                ),
-                "avg_comment_length": st.column_config.NumberColumn(
-                    "Avg chars", format="%.0f"
-                ),
-                "median_comment_length": st.column_config.NumberColumn(
-                    "Median chars", format="%.0f"
-                ),
+        _table(
+            c_by_type_df,
+            {
+                "stories.story_type": "Format",
+                "comments.comment_count": _num("Comments"),
+                "comments.comment_share": _pct("Share"),
+                "comments.top_level_comment_count": _num("Top-level"),
+                "comments.nested_rate": _pct("Nested share"),
+                "comments.avg_comment_length": _num("Avg chars", "%.0f"),
+                "comments.median_comment_length": _num("Median chars", "%.0f"),
             },
-            hide_index=True,
-            width="stretch",
         )
 
 # -----------------------------------------------------------------------------
@@ -956,63 +589,38 @@ for tab, sort_col in ((tab_score, "total_score"), (tab_comments, "total_comments
             filtered_stories
             .to_untagged()
             .select(
-                title=_.title,
-                hn_url="https://news.ycombinator.com/item?id="
-                + _.story_id.cast("string"),
-                story_type=_.story_type,
+                _.title,
+                _.hn_url,
+                _.story_type,
                 domain=_.domain.fill_null("—"),
                 author=_.author,
-                day=_.day.cast("date"),
+                day=_.day,
                 total_score=_.score.fill_null(0),
                 total_comments=_.comment_count.fill_null(0),
             )
             .order_by(sort_expr)
             .limit(limit_n)
         )
-        max_score_val = max(1, max(top_stories_df["total_score"].to_list(), default=1))
-        max_comments_val = max(
-            1, max(top_stories_df["total_comments"].to_list(), default=1)
-        )
-        score_col_cfg = (
-            st.column_config.ProgressColumn(
-                "Score",
-                format="localized",
-                min_value=0,
-                max_value=max_score_val,
-                width=100,
-            )
-            if sort_col == "total_score"
-            else st.column_config.NumberColumn("Score", format="localized", width=75)
-        )
-        comments_col_cfg = (
-            st.column_config.ProgressColumn(
-                "Comments",
-                format="localized",
-                min_value=0,
-                max_value=max_comments_val,
-                width=105,
-            )
-            if sort_col == "total_comments"
-            else st.column_config.NumberColumn("Comments", format="localized", width=85)
-        )
-        st.dataframe(
+        _table(
             top_stories_df,
-            column_config={
-                "title": st.column_config.TextColumn("Story", width=310),
-                "hn_url": st.column_config.LinkColumn(
-                    "HN", display_text="Open", width=52
+            {
+                "title": st.column_config.TextColumn("Story", width="large"),
+                "hn_url": st.column_config.LinkColumn("HN", display_text="Open"),
+                "story_type": "Format",
+                "domain": "Domain",
+                "author": "Author",
+                "day": "Date",
+                "total_score": (
+                    _bar("Score", top_stories_df["total_score"])
+                    if sort_col == "total_score"
+                    else _num("Score")
                 ),
-                "story_type": st.column_config.TextColumn("Format", width=78),
-                "domain": st.column_config.TextColumn("Domain", width=135),
-                "author": st.column_config.TextColumn("Author", width=112),
-                "day": st.column_config.DateColumn(
-                    "Date", format="YYYY-MM-DD", width=92
+                "total_comments": (
+                    _bar("Comments", top_stories_df["total_comments"])
+                    if sort_col == "total_comments"
+                    else _num("Comments")
                 ),
-                "total_score": score_col_cfg,
-                "total_comments": comments_col_cfg,
             },
-            hide_index=True,
-            width="stretch",
         )
 
 top_commenters_df = _run_polars(
@@ -1026,13 +634,6 @@ top_commenters_df = _run_polars(
     )
     .order_by(_["comments.comment_count"].desc())
     .limit(limit_n)
-    .to_untagged()
-    .select(
-        author=_["comments.author"],
-        comment_count=_["comments.comment_count"],
-        avg_comment_length=_["comments.avg_comment_length"].fill_null(0.0),
-        nested_share_pct=_["comments.nested_rate"].fill_null(0.0) * 100,
-    )
 )
 
 if author == "All":
@@ -1043,59 +644,37 @@ if author == "All":
         .aggregate("story_count", "total_score", "avg_score")
         .order_by(_.story_count.desc())
         .limit(limit_n)
-        .to_untagged()
-        .mutate(avg_score=_.avg_score.fill_null(0.0))
     )
     voice_col1, commenters_col = st.columns(2)
     with voice_col1:
         st.subheader(f"✍️ Top {limit_n} story submitters")
-        st.dataframe(
+        _table(
             top_submitters_df,
-            column_config={
+            {
                 "author": "Author",
-                "story_count": st.column_config.NumberColumn(
-                    "Stories", format="localized"
-                ),
-                "total_score": st.column_config.NumberColumn(
-                    "Total score", format="localized"
-                ),
-                "avg_score": st.column_config.NumberColumn("Avg score", format="%.1f"),
+                "story_count": _num("Stories"),
+                "total_score": _num("Total score"),
+                "avg_score": _num("Avg score", "%.1f"),
             },
-            hide_index=True,
-            width="stretch",
         )
 else:
     commenters_col = st.container()
 
 with commenters_col:
-    heading = (
+    st.subheader(
         f"🗣️ Top {limit_n} commenters"
         if author == "All"
         else f"🗣️ Top {limit_n} commenters on {author}'s stories"
     )
-    st.subheader(heading)
     if top_commenters_df.is_empty():
         st.info("No commenters match the current filters.")
     else:
-        st.dataframe(
-            top_commenters_df.select(
-                "author",
-                "comment_count",
-                "nested_share_pct",
-                "avg_comment_length",
-            ),
-            column_config={
-                "author": "Commenter",
-                "comment_count": st.column_config.NumberColumn(
-                    "Comments", format="localized"
-                ),
-                "nested_share_pct": st.column_config.NumberColumn(
-                    "Nested %", format="%.1f%%"
-                ),
-                "avg_comment_length": st.column_config.NumberColumn(
-                    "Avg chars", format="%.0f"
-                ),
+        _table(
+            top_commenters_df,
+            {
+                "comments.author": "Commenter",
+                "comments.comment_count": _num("Comments"),
+                "comments.nested_rate": _pct("Nested %"),
+                "comments.avg_comment_length": _num("Avg chars", "%.0f"),
             },
-            hide_index=True,
-            width="stretch",
         )
