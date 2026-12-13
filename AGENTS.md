@@ -23,7 +23,7 @@ This project uses:
 - `ty` for Python type checking
 - `npx skills` for managing agent skills
 - `gcloud` for Google Cloud platform
-- `npx wrangler` for Cloudflare environment
+- `cf` and `npx wrangler` for Cloudflare environment
 - `gh` CLI to interact with GitHub
 - `ibis` for typed Python data transformations
 - `dg` for Dagster orchestrations
@@ -34,4 +34,4 @@ Additional information:
 Development practices:
 - Keep `README.md` and `AGENTS.md` up-to-date with developments.
 - Documents changes in `CHANGELOG.md` and update versions in `pyproject.toml`.
-- Keep skills in-sync with deps upgrades.
+- Keep skills in-sync with deps upgrades (`npx skills update -p`, add `--discover` to check for new skills).

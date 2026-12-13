@@ -22,6 +22,14 @@
       "source": "dagster-io/skills",
       "sourceType": "github"
     },
+    "developing-with-streamlit": {
+      "commit": "3907004e8379d161d512ecd01837b21b2a5a3749",
+      "computedHash": "d18db9f5898e1a6058c7ab866dcb42baa035617a21007bbe5dd2a77a629e63d3",
+      "ref": "develop",
+      "skillPath": "lib/streamlit/.agents/meta-skill/developing-with-streamlit/SKILL.md",
+      "source": "streamlit/streamlit",
+      "sourceType": "github"
+    },
     "duckdb-docs": {
       "commit": "44dfbbb414e54187964a2212eae28495f6ae21d9",
       "computedHash": "d907581e423d89fc2acdc02079901cae357193cf1599fb42415da7c30df2e4cc",
@@ -43,16 +51,9 @@
       "source": "marimo-team/skills",
       "sourceType": "github"
     },
-    "motherduck-duckdb-sql": {
-      "commit": "5747eebd43c54c4bc69a36bfc3765bc5319e8432",
-      "computedHash": "2d799fc0d0ad9c2a6a58a64a9ccf6ce0950c5acf521d63a0076550bdc14ccdb2",
-      "skillPath": "skills/motherduck-duckdb-sql/SKILL.md",
-      "source": "motherduckdb/agent-skills",
-      "sourceType": "github"
-    },
     "motherduck-load-data": {
-      "commit": "5747eebd43c54c4bc69a36bfc3765bc5319e8432",
-      "computedHash": "7fca869e20526619ec194bba6ea6a9d3be3c4134fd47f404d3954ea7feadbc3f",
+      "commit": "988c6a648d51aefc4adce23588cc63c36d530788",
+      "computedHash": "db0c6b1e8ef0c34991fe6d6d921c67322d6398d8c6505abc1db773f925b0494e",
       "skillPath": "skills/motherduck-load-data/SKILL.md",
       "source": "motherduckdb/agent-skills",
       "sourceType": "github"
@@ -62,6 +63,13 @@
       "computedHash": "3b61e604d05dd032c35ba9e9c2b2b8227142da54398923603cc4620542b6ff3a",
       "skillPath": "skills/motherduck-model-data/SKILL.md",
       "source": "motherduckdb/agent-skills",
+      "sourceType": "github"
+    },
+    "polars": {
+      "commit": "2a54e745c96793b10e4db3031af868a507b72d7c",
+      "computedHash": "9d763798fa0e0cf14a9855538c5055ba210cd500787622a787abd4b646117c2d",
+      "skillPath": "skills/polars/SKILL.md",
+      "source": "polars-inc/skills",
       "sourceType": "github"
     },
     "skill-creator": {

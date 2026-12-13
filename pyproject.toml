@@ -95,7 +95,7 @@ extend-select = [
 
 # Ignored for data development
 ignore = [
-  "hardcoded-sql-expression",
+  "suspicious-sql-string-construction",
   "assert",
   "zip-without-explicit-strict",
   "ambiguous-unicode-character-string",
@@ -103,7 +103,7 @@ ignore = [
   "ambiguous-unicode-character-comment",
   "unnecessary-assign",
   "magic-value-comparison",
-  "too-many-arguments",
+  "too-many-parameters",
   "too-many-locals",
   "suspicious-non-cryptographic-random-usage",
 ]
@@ -132,12 +132,12 @@ convention = "google"
 # Relaxed rules for data science, modeling, dashboards, and notebooks
 "analytics/**" = [
   "print",
-  "invalid-argument-name",
+  "non-lowercase-parameter-name",
   "non-lowercase-variable-in-function",
   "module-import-not-at-top-of-file",
   "request-without-timeout",
   "logging-f-string",
-  "logging-string-format",
+  "logging-str-format",
   "logging-percent-format",
   "logging-string-concat",
   "root-logger-call",
@@ -146,7 +146,7 @@ convention = "google"
   "print",
   "module-import-not-at-top-of-file",
   "logging-f-string",
-  "logging-string-format",
+  "logging-str-format",
   "logging-percent-format",
   "logging-string-concat",
   "root-logger-call",
